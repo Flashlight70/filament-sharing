@@ -119,14 +119,15 @@ main.classic{
 
 .back-row{margin:20px 0 0}
 
-/* ---------- Step 4: spool tiles ---------- */
+/* ---------- Step 4/5b: spool tiles ---------- */
 .fil-img{position:relative}
-.fil-id{position:absolute;top:6px;left:6px;font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--ink-2);background:rgba(246,248,249,.9);border:1px solid var(--rule-soft);padding:1px 5px}
+.fil-count{position:absolute;top:8px;left:8px;font-family:var(--mono);font-size:13px;font-weight:500;letter-spacing:.04em;color:var(--paper);background:var(--ink);padding:2px 7px}
 .fil-meta{align-items:flex-start}
 .fil-mat{min-width:0;overflow-wrap:anywhere}
+.fil-card .fil-st{border-width:2px;font-weight:500;font-size:10.5px;padding:2px 6px}
 .fil-st--full{color:#1F7A44}
 .fil-st--half{color:var(--brand)}
-.fil-st--low{color:#9A6400}
+.fil-st--low{color:#B45309}
 .fil-st--weight{color:var(--ink-2)}
 
 /* ---------- Step 5: search and filters ---------- */

@@ -132,25 +132,40 @@ function levelText(s) {
   return s.level || '–';
 }
 
-function spoolCard(s) {
+// One tile per stack of equal spools (same filament, same level, same weight)
+function spoolCard(st) {
+  const s = st.items[0];
   const img = /^https:\/\//i.test(s.image)
     ? `<img src="${esc(s.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
     : FIL_PH;
-  // Material is already the group title, so the tile shows the series
-  const sub = s.series || s.manufacturer;
-  return `<article class="fil-card" data-spool="${esc(s.spoolId)}">
-    <div class="fil-img">${img}<span class="fil-id">#${esc(s.spoolId)}</span></div>
+  const sub = s.series || s.manufacturer;   // material is already the group title
+  const n = st.items.length;
+  const ids = st.items.map(x => x.spoolId).join(',');
+  return `<article class="fil-card" data-spools="${esc(ids)}">
+    <div class="fil-img">${img}${n > 1 ? `<span class="fil-count">${n}x</span>` : ''}</div>
     <div class="fil-body"><h3 class="fil-farbe">${esc(s.color)}</h3>
       <div class="fil-meta"><span class="fil-mat">${esc(sub)}</span>
         <span class="fil-st fil-st--${LEVEL_CLASS[s.level] || 'weight'}">${esc(levelText(s))}</span></div>
     </div></article>`;
 }
 
-// Group by material, sorted by material, series, color, spool ID
+function stackSpools(list) {
+  const stacks = new Map();
+  list.forEach(s => {
+    const k = [s.fid, s.level, s.weight].join('|');
+    if (!stacks.has(k)) stacks.set(k, { items: [] });
+    stacks.get(k).items.push(s);
+  });
+  return [...stacks.values()];
+}
+
+// Group by material, sorted by material, series, color, level
+const LEVEL_ORDER = ['Voll', 'Halb Voll', 'Gewicht', 'Fast Leer'];
 function spoolGroups(list) {
   const byText = (a, b) => a.localeCompare(b, 'de');
   list.sort((a, b) => byText(a.material, b.material) || byText(a.series, b.series)
-    || byText(a.color, b.color) || byText(a.spoolId, b.spoolId));
+    || byText(a.color, b.color) || LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level)
+    || (b.weight || 0) - (a.weight || 0) || byText(a.spoolId, b.spoolId));
   const groups = new Map();
   list.forEach(s => {
     const k = s.material || 'Ohne Material';
@@ -158,8 +173,8 @@ function spoolGroups(list) {
     groups.get(k).push(s);
   });
   return [...groups].map(([k, g]) => `<section class="fil-group">
-    <div class="fil-group__k"><span>${esc(k)}</span><span>${g.length}</span></div>
-    <div class="fil-grid">${g.map(spoolCard).join('')}</div></section>`).join('');
+    <div class="fil-group__k"><span>${esc(k)}</span><span>${g.length} ${g.length === 1 ? 'Spule' : 'Spulen'}</span></div>
+    <div class="fil-grid">${stackSpools(g).map(spoolCard).join('')}</div></section>`).join('');
 }
 
 // ---------- Filters (reused later for "Gemeinsames Lager") ----------
