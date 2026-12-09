@@ -128,3 +128,17 @@ main.classic{
 .fil-st--half{color:var(--brand)}
 .fil-st--low{color:#9A6400}
 .fil-st--weight{color:var(--ink-2)}
+
+/* ---------- Step 5: search and filters ---------- */
+.fbar{display:flex;gap:8px;margin:clamp(22px,3.5vw,30px) 0 0}
+.fbar__q{flex:1;min-width:0;font-family:var(--body);font-size:16px;padding:10px 12px}
+.fbar__q::-webkit-search-cancel-button{cursor:pointer}
+.fbar__toggle{flex:none;padding:0 14px}
+.fpanel{border:1px solid var(--rule);background:var(--card);margin-top:8px;padding:6px 12px 10px}
+.frow{display:grid;grid-template-columns:86px 1fr;gap:10px;align-items:start;padding:8px 0;border-bottom:1px solid var(--rule-soft)}
+.frow:last-of-type{border-bottom:0}
+.frow__k{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);padding-top:7px}
+.frow__v{display:flex;flex-wrap:wrap;gap:6px}
+.frow__reset{margin:8px 0 0}
+.fcount{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2);margin:16px 0 0}
+@media (max-width:480px){.frow{grid-template-columns:1fr;gap:6px}.frow__k{padding-top:0}}

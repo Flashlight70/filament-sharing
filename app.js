@@ -1,6 +1,7 @@
 // Filament-Sharing app (management view).
 // Step 3: first start (script URL, "who are you?"), settings, loading data.
 // Step 4: "Mein Lager" shows the own spools as tiles.
+// Step 5: search field and filters (material, series, manufacturer, color family).
 // All data access goes through api.js.
 'use strict';
 
@@ -29,7 +30,9 @@ const state = {
   person: null,
   error: null,
   busy: false,
-  draftUrl: ''       // keeps the typed link when the form is shown again
+  draftUrl: '',      // keeps the typed link when the form is shown again
+  filter: { q: '', material: '', series: '', manufacturer: '', family: '' },
+  filterOpen: false
 };
 
 // ---------- Error texts for users ----------
@@ -112,12 +115,16 @@ function enrich(spool) {
     material: f.material || '',
     series: f.series || '',
     manufacturer: f.manufacturer || '',
-    image: f.image || ''
+    image: f.image || '',
+    family: familyByColorNr.get(String(spool.fid).split('-')[3]) || ''
   };
 }
 let filamentByFid = new Map();
+let familyByColorNr = new Map();
 function indexData() {
   filamentByFid = new Map((state.data.filaments || []).map(f => [f.fid, f]));
+  const colors = (state.data.lists && state.data.lists.colors) || [];
+  familyByColorNr = new Map(colors.map(c => [c.nr, c.family || '']));
 }
 
 function levelText(s) {
@@ -155,18 +162,105 @@ function spoolGroups(list) {
     <div class="fil-grid">${g.map(spoolCard).join('')}</div></section>`).join('');
 }
 
-function viewHome() {
-  document.title = 'Mein Lager · Filament-Sharing';
-  const mine = state.data.spools
+// ---------- Filters (reused later for "Gemeinsames Lager") ----------
+const FILTER_ROWS = [
+  { key: 'material', label: 'Material' },
+  { key: 'series', label: 'Serie' },
+  { key: 'manufacturer', label: 'Hersteller' },
+  { key: 'family', label: 'Farbe' }
+];
+
+// Lowercase, without accents, so "weiss" also finds "Weiß" and "Türkis" finds "turkis"
+const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+function matchesSearch(s, q) {
+  if (!q) return true;
+  const hay = norm([s.color, s.material, s.series, s.manufacturer, s.family, s.spoolId].join(' '));
+  return norm(q).split(/\s+/).filter(Boolean).every(w => hay.includes(w));
+}
+
+// Apply all filters, optionally ignoring one row (to show what that row can still offer)
+function applyFilters(list, skipKey) {
+  const f = state.filter;
+  return list.filter(s => matchesSearch(s, f.q)
+    && FILTER_ROWS.every(r => r.key === skipKey || !f[r.key] || s[r.key] === f[r.key]));
+}
+
+function activeFilterCount() {
+  return FILTER_ROWS.filter(r => state.filter[r.key]).length;
+}
+
+function filterBar() {
+  const n = activeFilterCount();
+  return `<div class="fbar">
+    <input class="input fbar__q" id="f-q" type="search" placeholder="Suchen …"
+      value="${esc(state.filter.q)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <button class="fil-chip fbar__toggle" data-act="toggleFilter" aria-expanded="${state.filterOpen}" aria-pressed="${n > 0}">Filter${n ? ' (' + n + ')' : ''}</button>
+  </div>
+  <div id="f-panel"></div>`;
+}
+
+// Chip rows: only values that still give results with the other filters
+function filterPanel(all) {
+  if (!state.filterOpen) return '';
+  const rows = FILTER_ROWS.map(r => {
+    const values = [...new Set(applyFilters(all, r.key).map(s => s[r.key]).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, 'de'));
+    const cur = state.filter[r.key];
+    if (cur && !values.includes(cur)) values.unshift(cur);
+    if (!values.length) return '';
+    return `<div class="frow"><span class="frow__k">${esc(r.label)}</span><div class="frow__v">
+      ${values.map(v => `<button class="fil-chip" data-fkey="${r.key}" data-fval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}</button>`).join('')}
+    </div></div>`;
+  }).join('');
+  const reset = (activeFilterCount() || state.filter.q)
+    ? '<p class="frow__reset"><button class="linkbtn" data-act="resetFilter">Alle Filter löschen</button></p>' : '';
+  return `<div class="fpanel">${rows}${reset}</div>`;
+}
+
+function myActiveSpools() {
+  return state.data.spools
     .filter(s => s.person === state.person && s.level !== 'Leer')
     .map(enrich);
+}
+
+// Redraw only the filter panel and the tiles (keeps the keyboard open while typing)
+function updateResults() {
+  const all = myActiveSpools();
+  const list = applyFilters(all);
+  const panel = document.getElementById('f-panel');
+  const box = document.getElementById('results');
+  if (!panel || !box) return;
+  panel.innerHTML = filterPanel(all);
+  const filtered = list.length !== all.length;
+  box.innerHTML = !all.length
+    ? '<p class="empty">Noch keine Spulen erfasst.</p>'
+    : list.length
+      ? (filtered ? `<p class="fcount">${list.length} von ${all.length} Spulen</p>` : '') + spoolGroups(list)
+      : '<p class="empty">Keine Spule passt zu deiner Suche.</p>';
+  const t = document.querySelector('.fbar__toggle');
+  if (t) {
+    const n = activeFilterCount();
+    t.textContent = 'Filter' + (n ? ' (' + n + ')' : '');
+    t.setAttribute('aria-pressed', n > 0);
+    t.setAttribute('aria-expanded', state.filterOpen);
+  }
+}
+
+function viewHome() {
+  document.title = 'Mein Lager · Filament-Sharing';
+  const all = myActiveSpools();
   page(`
     <div class="fil-head rise">
       <p class="eyebrow">${esc(state.person)}</p>
       <h1 class="dtitle">Mein Lager</h1>
-      <p class="dsub">${mine.length} ${mine.length === 1 ? 'Spule' : 'Spulen'} an Lager.</p>
+      <p class="dsub">${all.length} ${all.length === 1 ? 'Spule' : 'Spulen'} an Lager.</p>
     </div>
-    ${mine.length ? spoolGroups(mine) : '<p class="empty rise">Noch keine Spulen erfasst.</p>'}`);
+    ${all.length ? filterBar() : ''}
+    <div id="results"></div>`);
+  const q = document.getElementById('f-q');
+  if (q) q.oninput = () => { state.filter.q = q.value; updateResults(); };
+  updateResults();
 }
 
 function viewSettings() {
@@ -270,6 +364,13 @@ app.addEventListener('click', e => {
     go('home');
     return;
   }
+  const chip = e.target.closest('[data-fkey]');
+  if (chip) {
+    const k = chip.dataset.fkey;
+    state.filter[k] = state.filter[k] === chip.dataset.fval ? '' : chip.dataset.fval;
+    updateResults();
+    return;
+  }
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
@@ -278,6 +379,13 @@ app.addEventListener('click', e => {
   else if (act === 'changePerson') go('setupPerson');
   else if (act === 'changeUrl') { state.error = null; go('setupUrl'); }
   else if (act === 'reload') reload();
+  else if (act === 'toggleFilter') { state.filterOpen = !state.filterOpen; updateResults(); }
+  else if (act === 'resetFilter') {
+    state.filter = { q: '', material: '', series: '', manufacturer: '', family: '' };
+    const q = document.getElementById('f-q');
+    if (q) q.value = '';
+    updateResults();
+  }
 });
 
 // Phones freeze background tabs. When the app comes back, load fresh data
@@ -290,7 +398,7 @@ document.addEventListener('visibilitychange', async () => {
   try {
     state.data = await Api.load();
     indexData();
-    if (state.view === 'home') render();
+    if (state.view === 'home') updateResults();
   } catch (err) { /* keep showing the old data */ }
 });
 
