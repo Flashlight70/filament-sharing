@@ -118,3 +118,13 @@ main.classic{
 .setlist__v{font-family:var(--disp);font-size:18px}
 
 .back-row{margin:20px 0 0}
+
+/* ---------- Step 4: spool tiles ---------- */
+.fil-img{position:relative}
+.fil-id{position:absolute;top:6px;left:6px;font-family:var(--mono);font-size:10px;letter-spacing:.08em;color:var(--ink-2);background:rgba(246,248,249,.9);border:1px solid var(--rule-soft);padding:1px 5px}
+.fil-meta{align-items:flex-start}
+.fil-mat{min-width:0;overflow-wrap:anywhere}
+.fil-st--full{color:#1F7A44}
+.fil-st--half{color:var(--brand)}
+.fil-st--low{color:#9A6400}
+.fil-st--weight{color:var(--ink-2)}

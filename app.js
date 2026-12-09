@@ -1,5 +1,6 @@
 // Filament-Sharing app (management view).
 // Step 3: first start (script URL, "who are you?"), settings, loading data.
+// Step 4: "Mein Lager" shows the own spools as tiles.
 // All data access goes through api.js.
 'use strict';
 
@@ -99,16 +100,73 @@ function viewSetupPerson() {
     { settings: !first });
 }
 
+// ---------- Spool tiles ----------
+const LEVEL_CLASS = { 'Voll': 'full', 'Halb Voll': 'half', 'Fast Leer': 'low', 'Gewicht': 'weight' };
+
+// Spool + matching catalog entry (image, material, series, manufacturer)
+function enrich(spool) {
+  const f = filamentByFid.get(spool.fid) || {};
+  return {
+    ...spool,
+    color: spool.color || f.color || '',
+    material: f.material || '',
+    series: f.series || '',
+    manufacturer: f.manufacturer || '',
+    image: f.image || ''
+  };
+}
+let filamentByFid = new Map();
+function indexData() {
+  filamentByFid = new Map((state.data.filaments || []).map(f => [f.fid, f]));
+}
+
+function levelText(s) {
+  if (s.level === 'Gewicht') return s.weight != null ? s.weight + ' g' : 'Gewicht';
+  return s.level || '–';
+}
+
+function spoolCard(s) {
+  const img = /^https:\/\//i.test(s.image)
+    ? `<img src="${esc(s.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
+    : FIL_PH;
+  // Material is already the group title, so the tile shows the series
+  const sub = s.series || s.manufacturer;
+  return `<article class="fil-card" data-spool="${esc(s.spoolId)}">
+    <div class="fil-img">${img}<span class="fil-id">#${esc(s.spoolId)}</span></div>
+    <div class="fil-body"><h3 class="fil-farbe">${esc(s.color)}</h3>
+      <div class="fil-meta"><span class="fil-mat">${esc(sub)}</span>
+        <span class="fil-st fil-st--${LEVEL_CLASS[s.level] || 'weight'}">${esc(levelText(s))}</span></div>
+    </div></article>`;
+}
+
+// Group by material, sorted by material, series, color, spool ID
+function spoolGroups(list) {
+  const byText = (a, b) => a.localeCompare(b, 'de');
+  list.sort((a, b) => byText(a.material, b.material) || byText(a.series, b.series)
+    || byText(a.color, b.color) || byText(a.spoolId, b.spoolId));
+  const groups = new Map();
+  list.forEach(s => {
+    const k = s.material || 'Ohne Material';
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(s);
+  });
+  return [...groups].map(([k, g]) => `<section class="fil-group">
+    <div class="fil-group__k"><span>${esc(k)}</span><span>${g.length}</span></div>
+    <div class="fil-grid">${g.map(spoolCard).join('')}</div></section>`).join('');
+}
+
 function viewHome() {
   document.title = 'Mein Lager · Filament-Sharing';
-  const mine = state.data.spools.filter(s => s.person === state.person && s.level !== 'Leer');
+  const mine = state.data.spools
+    .filter(s => s.person === state.person && s.level !== 'Leer')
+    .map(enrich);
   page(`
     <div class="fil-head rise">
       <p class="eyebrow">${esc(state.person)}</p>
       <h1 class="dtitle">Mein Lager</h1>
-      <p class="dsub">Deine Spulen auf einen Blick.</p>
+      <p class="dsub">${mine.length} ${mine.length === 1 ? 'Spule' : 'Spulen'} an Lager.</p>
     </div>
-    <p class="empty rise" style="animation-delay:.08s">Verbindung steht. Du hast ${mine.length} ${mine.length === 1 ? 'Spule' : 'Spulen'} erfasst. Die Kacheln folgen im nächsten Schritt.</p>`);
+    ${mine.length ? spoolGroups(mine) : '<p class="empty rise">Noch keine Spulen erfasst.</p>'}`);
 }
 
 function viewSettings() {
@@ -164,6 +222,7 @@ async function submitUrl(raw) {
   try {
     Api.setUrl(raw);
     state.data = await Api.load();     // test the link before saving it
+    indexData();
     store.set(STORE_URL, raw.trim());
     state.busy = false;
     state.draftUrl = '';
@@ -193,6 +252,8 @@ async function reload() {
   go('loading');
   try {
     state.data = await Api.load();
+    lastLoad = Date.now();
+    indexData();
     choosePersonOrHome();
   } catch (err) {
     state.error = errorText(err);
@@ -217,6 +278,20 @@ app.addEventListener('click', e => {
   else if (act === 'changePerson') go('setupPerson');
   else if (act === 'changeUrl') { state.error = null; go('setupUrl'); }
   else if (act === 'reload') reload();
+});
+
+// Phones freeze background tabs. When the app comes back, load fresh data
+// quietly (at most once a minute) and redraw the overview.
+let lastLoad = Date.now();
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || state.view !== 'home') return;
+  if (Date.now() - lastLoad < 60000 || !Api.hasUrl()) return;
+  lastLoad = Date.now();
+  try {
+    state.data = await Api.load();
+    indexData();
+    if (state.view === 'home') render();
+  } catch (err) { /* keep showing the old data */ }
 });
 
 // ---------- Start ----------
