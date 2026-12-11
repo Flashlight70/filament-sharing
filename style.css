@@ -177,3 +177,18 @@ main.classic{
 #e-err .msg{margin-top:20px}
 .eform__actions{display:flex;flex-direction:column;gap:10px;margin-top:26px}
 [hidden]{display:none!important}
+
+/* ---------- Step 8: change and delete ---------- */
+.fil-card--tap{cursor:pointer;transition:border-color .15s}
+.fil-card--tap:hover{border-color:var(--brand)}
+.fil-card--tap:active{border-color:var(--ink)}
+.pick__btn{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.pick__nr{font-family:var(--mono);font-size:17px}
+.pick__sub{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2)}
+.eform__del{margin-top:34px;padding-top:18px;border-top:1px solid var(--rule);display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.eform__del .msg{width:100%}
+.eform__actions--row{flex-direction:row;margin-top:4px;width:100%}
+.eform__actions--row .btn{flex:1}
+.linkbtn--danger{color:#8C1D18;border-color:#B3261E}
+.btn--danger{background:#B3261E;border-color:#B3261E}
+.btn--danger:hover{background:#8C1D18;border-color:#8C1D18}

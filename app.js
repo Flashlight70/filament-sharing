@@ -5,6 +5,7 @@
 // Step 5b: equal spools (same filament + same level) are shown as one tile with "5x".
 // Step 6: "Gemeinsames Lager" (all spools of all persons) with person filter, tabs.
 // Step 7: form "Spule erfassen" (pick filament from catalog, level, count, save).
+// Step 8: tap an own tile to change or delete a spool (with a choice when stacked).
 // All data access goes through api.js.
 'use strict';
 
@@ -28,14 +29,15 @@ const store = {
 
 // ---------- State ----------
 const state = {
-  view: 'loading',   // loading | setupUrl | setupPerson | home | shared | edit | settings | error
+  view: 'loading',   // loading | setupUrl | setupPerson | home | shared | edit | choose | settings | error
   data: null,        // answer of Api.load()
   person: null,
   error: null,
   busy: false,
   draftUrl: '',      // keeps the typed link when the form is shown again
   flash: null,       // short success message, shown once on the list view
-  edit: null,        // state of the form "Spule erfassen"
+  edit: null,        // state of the form "Spule erfassen / ändern"
+  choose: null,      // spool IDs of a stacked tile, to pick one
   // Each list view keeps its own search and filters
   filters: { home: emptyFilter(), shared: emptyFilter() },
   filterOpen: { home: false, shared: false }
@@ -153,7 +155,8 @@ function spoolCard(st, showPerson) {
   const sub = s.series || s.manufacturer;   // material is already the group title
   const n = st.items.length;
   const ids = st.items.map(x => x.spoolId).join(',');
-  return `<article class="fil-card" data-spools="${esc(ids)}">
+  const tap = state.view === 'home' ? ' fil-card--tap" role="button" tabindex="0" aria-label="' + esc(s.color) + ' ändern' : '';
+  return `<article class="fil-card${tap}" data-spools="${esc(ids)}">
     <div class="fil-img">${img}</div>
     <div class="fil-body">
       ${showPerson ? `<p class="fil-person">${esc(s.person)}</p>` : ''}
@@ -321,16 +324,54 @@ const PICK_ROWS = [
 ];
 const MAX_COUNT = 50;   // same limit as in the Apps Script
 
-function newEdit() {
+// spool = null for a new spool, or an existing spool to change
+function newEdit(spool) {
+  const f = spool ? filamentByFid.get(spool.fid) : null;
   return {
+    spoolId: spool ? spool.spoolId : null,
     q: '',
-    sel: { material: '', manufacturer: '', series: '', color: '' },
-    level: 'Voll',
-    weight: '',
+    sel: f ? { material: f.material, manufacturer: f.manufacturer, series: f.series, color: f.color }
+           : { material: '', manufacturer: '', series: '', color: '' },
+    level: spool ? spool.level : 'Voll',
+    weight: spool && spool.weight != null ? String(spool.weight) : '',
     count: 1,
     busy: false,
+    confirmDelete: false,
     error: null
   };
+}
+
+function ownSpool(id) {
+  return state.data.spools.find(s => s.person === state.person && s.spoolId === id);
+}
+
+// Open the change form for one spool, or first ask which one of a stack
+function openSpools(ids) {
+  if (ids.length === 1) {
+    const sp = ownSpool(ids[0]);
+    if (!sp) return;
+    state.edit = newEdit(sp);
+    go('edit');
+  } else {
+    state.choose = ids;
+    go('choose');
+  }
+}
+
+function viewChoose() {
+  const list = state.choose.map(ownSpool).filter(Boolean).map(enrich);
+  if (!list.length) { go('home'); return; }
+  const s0 = list[0];
+  document.title = 'Spule wählen · Filament-Sharing';
+  page(`
+    <div class="fil-head rise">
+      <p class="eyebrow">${esc([s0.material, s0.series].filter(Boolean).join(' · '))}</p>
+      <h1 class="dtitle">${esc(s0.color)}</h1>
+      <p class="dsub">Du hast ${list.length} gleiche Spulen. Welche willst du ändern?</p>
+    </div>
+    <ul class="pick">${list.map(s => `<li><button class="pick__btn" data-spool="${esc(s.spoolId)}">
+      <span class="pick__nr">#${esc(s.spoolId)}</span><span class="pick__sub">${esc(levelText(s))}</span></button></li>`).join('')}</ul>
+    <p class="back-row"><button class="btn btn--ghost" data-act="home">Zurück</button></p>`);
 }
 
 function catalogMatches(f, skipKey) {
@@ -400,25 +441,36 @@ function updateEdit() {
   reset.hidden = !(e.q || Object.values(e.sel).some(Boolean));
   document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', b.dataset.level === e.level));
   document.getElementById('e-wbox').hidden = e.level !== 'Gewicht';
-  document.getElementById('e-count').textContent = e.count;
-  document.getElementById('e-minus').disabled = e.count <= 1;
-  document.getElementById('e-plus').disabled = e.count >= MAX_COUNT;
+  if (!e.spoolId) {
+    document.getElementById('e-count').textContent = e.count;
+    document.getElementById('e-minus').disabled = e.count <= 1;
+    document.getElementById('e-plus').disabled = e.count >= MAX_COUNT;
+  } else {
+    document.getElementById('e-del').innerHTML = e.confirmDelete
+      ? `<p class="msg msg--err">Spule #${esc(e.spoolId)} wirklich löschen? Sie verschwindet ganz aus dem Sheet.</p>
+         <div class="eform__actions eform__actions--row">
+           <button type="button" class="btn btn--danger" data-act="deleteYes"${e.busy ? ' disabled' : ''}>Ja, löschen</button>
+           <button type="button" class="btn btn--ghost" data-act="deleteNo"${e.busy ? ' disabled' : ''}>Nein</button></div>`
+      : `<button type="button" class="linkbtn linkbtn--danger" data-act="deleteAsk">Spule löschen</button>
+         <p class="hint">Nur bei Fehlerfassung. Ist die Spule aufgebraucht, wähle besser „Leer“.</p>`;
+  }
   const err = document.getElementById('e-err');
   err.innerHTML = e.error ? `<p class="msg msg--err" role="alert">${esc(e.error)}</p>` : '';
   const save = document.getElementById('e-save');
   save.disabled = e.busy || !chosenFilament();
   save.textContent = e.busy ? 'Wird gespeichert …'
-    : `Speichern${e.count > 1 ? ' (' + e.count + ' Spulen)' : ''}`;
+    : `Speichern${!e.spoolId && e.count > 1 ? ' (' + e.count + ' Spulen)' : ''}`;
 }
 
 function viewEdit() {
   const e = state.edit;
-  document.title = 'Spule erfassen · Filament-Sharing';
+  const change = !!e.spoolId;
+  document.title = (change ? 'Spule ändern' : 'Spule erfassen') + ' · Filament-Sharing';
   page(`
     <div class="fil-head rise">
-      <p class="eyebrow">${esc(state.person)}</p>
-      <h1 class="dtitle">Spule erfassen</h1>
-      <p class="dsub">Filament wählen, Füllstand und Anzahl angeben.</p>
+      <p class="eyebrow">${esc(state.person)}${change ? ' · Spule #' + esc(e.spoolId) : ''}</p>
+      <h1 class="dtitle">${change ? 'Spule ändern' : 'Spule erfassen'}</h1>
+      <p class="dsub">${change ? 'Füllstand anpassen oder ein anderes Filament wählen.' : 'Filament wählen, Füllstand und Anzahl angeben.'}</p>
     </div>
     <form class="eform" id="e-form" autocomplete="off">
       <div class="fbar">
@@ -438,18 +490,19 @@ function viewEdit() {
         <p class="hint">Nur das Filament, ohne Spule.</p>
       </div>
 
-      <p class="lbl eform__k">Anzahl</p>
+      ${change ? '' : `<p class="lbl eform__k">Anzahl</p>
       <div class="stepper">
         <button type="button" class="stepper__btn" id="e-minus" data-act="countMinus" aria-label="Eine weniger">−</button>
         <span class="stepper__n" id="e-count" aria-live="polite">${e.count}</span>
         <button type="button" class="stepper__btn" id="e-plus" data-act="countPlus" aria-label="Eine mehr">+</button>
-      </div>
+      </div>`}
 
       <div id="e-err"></div>
       <div class="eform__actions">
         <button class="btn" type="submit" id="e-save">Speichern</button>
         <button type="button" class="btn btn--ghost" data-act="home">Abbrechen</button>
       </div>
+      ${change ? '<div class="eform__del" id="e-del"></div>' : ''}
     </form>`);
   const q = document.getElementById('e-q');
   q.oninput = () => { state.edit.q = q.value; updateEdit(); };
@@ -477,15 +530,40 @@ async function saveEdit() {
   }
   e.busy = true; updateEdit();
   try {
-    const res = await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
-    const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
-    state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
+    if (e.spoolId) {
+      await Api.updateSpool(state.person, e.spoolId, fil.fid, e.level, weight);
+      state.flash = e.level === 'Leer'
+        ? `Spule #${e.spoolId} ist als leer markiert und jetzt ausgeblendet.`
+        : `Spule #${e.spoolId} geändert.`;
+    } else {
+      const res = await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
+      const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
+      state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
+    }
     state.edit = null;
     await reloadQuiet();
     go('home');
   } catch (err) {
     e.busy = false;
     e.error = 'Speichern hat nicht geklappt. ' + errorText(err);
+    updateEdit();
+  }
+}
+
+async function deleteEdit() {
+  const e = state.edit;
+  if (!e || !e.spoolId || e.busy) return;
+  e.busy = true; e.error = null; updateEdit();
+  try {
+    await Api.deleteSpool(state.person, e.spoolId);
+    state.flash = `Spule #${e.spoolId} gelöscht.`;
+    state.edit = null;
+    await reloadQuiet();
+    go('home');
+  } catch (err) {
+    e.busy = false;
+    e.confirmDelete = false;
+    e.error = 'Löschen hat nicht geklappt. ' + errorText(err);
     updateEdit();
   }
 }
@@ -534,6 +612,7 @@ function render() {
     home: viewList,
     shared: viewList,
     edit: viewEdit,
+    choose: viewChoose,
     settings: viewSettings,
     error: viewError
   })[state.view]();
@@ -610,6 +689,14 @@ app.addEventListener('click', e => {
     updateResults();
     return;
   }
+  const card = e.target.closest('.fil-card--tap');
+  if (card) { openSpools(card.dataset.spools.split(',')); return; }
+  const one = e.target.closest('[data-spool]');
+  if (one) {
+    const sp = ownSpool(one.dataset.spool);
+    if (sp) { state.edit = newEdit(sp); go('edit'); }
+    return;
+  }
   const pk = e.target.closest('[data-pkey]');
   if (pk && state.edit) {
     const k = pk.dataset.pkey, v = pk.dataset.pval;
@@ -634,7 +721,10 @@ app.addEventListener('click', e => {
   else if (act === 'changePerson') go('setupPerson');
   else if (act === 'changeUrl') { state.error = null; go('setupUrl'); }
   else if (act === 'reload') reload();
-  else if (act === 'add') { state.edit = newEdit(); go('edit'); }
+  else if (act === 'add') { state.edit = newEdit(null); go('edit'); }
+  else if (act === 'deleteAsk') { state.edit.confirmDelete = true; updateEdit(); }
+  else if (act === 'deleteNo') { state.edit.confirmDelete = false; updateEdit(); }
+  else if (act === 'deleteYes') deleteEdit();
   else if (act === 'pickReset') {
     state.edit.q = '';
     state.edit.sel = { material: '', manufacturer: '', series: '', color: '' };
@@ -649,6 +739,15 @@ app.addEventListener('click', e => {
     const q = document.getElementById('f-q');
     if (q) q.value = '';
     updateResults();
+  }
+});
+
+// Tiles are not real buttons, so Enter and Space open them too
+app.addEventListener('keydown', e => {
+  const card = e.target.closest && e.target.closest('.fil-card--tap');
+  if (card && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    openSpools(card.dataset.spools.split(','));
   }
 });
 
