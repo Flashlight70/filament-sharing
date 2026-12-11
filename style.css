@@ -121,7 +121,11 @@ main.classic{
 
 /* ---------- Step 4/5b: spool tiles ---------- */
 .fil-img{position:relative}
-.fil-count{position:absolute;top:8px;left:8px;font-family:var(--mono);font-size:13px;font-weight:500;letter-spacing:.04em;color:var(--paper);background:var(--ink);padding:2px 7px}
+/* Count sits next to the color name, so it never covers the product photo */
+.fil-title{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin:0 0 8px}
+.fil-title .fil-farbe{margin:0}
+.fil-count{flex:none;font-family:var(--mono);font-size:12px;font-weight:500;letter-spacing:.04em;color:var(--paper);background:var(--ink);padding:2px 7px;margin-top:1px}
+.fil-person{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--brand);margin:0 0 4px}
 .fil-meta{align-items:flex-start}
 .fil-mat{min-width:0;overflow-wrap:anywhere}
 .fil-card .fil-st{border-width:2px;font-weight:500;font-size:10.5px;padding:2px 6px}
@@ -143,3 +147,10 @@ main.classic{
 .frow__reset{margin:8px 0 0}
 .fcount{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2);margin:16px 0 0}
 @media (max-width:480px){.frow{grid-template-columns:1fr;gap:6px}.frow__k{padding-top:0}}
+
+/* ---------- Step 6: tabs "Mein Lager" / "Gemeinsames Lager" ---------- */
+.tabs{display:flex;gap:18px;margin:0 0 16px;border-bottom:1.5px solid var(--ink)}
+.tabs__btn{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-2);background:none;border:0;border-bottom:2.5px solid transparent;margin-bottom:-1.5px;padding:0 2px 10px;cursor:pointer}
+.tabs__btn:hover{color:var(--ink)}
+.tabs__btn[aria-current="page"]{color:var(--ink);border-color:var(--brand)}
+@media (max-width:380px){.tabs{gap:12px}.tabs__btn{font-size:11px;letter-spacing:.08em}}
