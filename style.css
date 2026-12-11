@@ -154,3 +154,26 @@ main.classic{
 .tabs__btn:hover{color:var(--ink)}
 .tabs__btn[aria-current="page"]{color:var(--ink);border-color:var(--brand)}
 @media (max-width:380px){.tabs{gap:12px}.tabs__btn{font-size:11px;letter-spacing:.08em}}
+
+/* ---------- Step 7: form "Spule erfassen" ---------- */
+.btn--add{width:100%;margin-top:clamp(18px,3vw,24px)}
+.msg--ok{border-color:#1F7A44;color:#17603A;margin-top:clamp(18px,3vw,24px)}
+.eform{display:flex;flex-direction:column}
+.eform .fpanel{margin-top:8px}
+.eform__k{margin:26px 0 8px}
+.frow__none{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-2);padding-top:6px}
+.pick-hint{font-family:var(--disp);font-size:17px;color:var(--ink-2);margin:16px 0 0;padding:12px 14px;border:1px dashed var(--rule)}
+.pick-sel{display:grid;grid-template-columns:110px 1fr;gap:14px;align-items:center;margin-top:16px;border:1.5px solid var(--ink);background:var(--card);padding:10px}
+.pick-sel .fil-img{border:1px solid var(--rule)}
+.pick-sel__txt .fil-farbe{margin:0 0 4px}
+.levels{display:flex;flex-wrap:wrap;gap:6px}
+.levels .fil-chip{padding:9px 12px}
+.wbox{display:flex;flex-direction:column;gap:6px;margin-top:12px;max-width:260px}
+.hint{font-size:14.5px;color:var(--ink-2);margin:0}
+.stepper{display:flex;align-items:stretch;width:max-content;border:1px solid var(--ink)}
+.stepper__btn{width:48px;height:46px;font-family:var(--mono);font-size:22px;line-height:1;background:var(--card);border:0;cursor:pointer;color:var(--ink)}
+.stepper__btn:disabled{color:var(--rule);cursor:default}
+.stepper__n{min-width:56px;display:flex;align-items:center;justify-content:center;font-family:var(--disp);font-size:24px;font-weight:600;border-left:1px solid var(--ink);border-right:1px solid var(--ink);background:#fff}
+#e-err .msg{margin-top:20px}
+.eform__actions{display:flex;flex-direction:column;gap:10px;margin-top:26px}
+[hidden]{display:none!important}

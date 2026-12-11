@@ -4,6 +4,7 @@
 // Step 5: search field and filters (material, series, manufacturer, color family).
 // Step 5b: equal spools (same filament + same level) are shown as one tile with "5x".
 // Step 6: "Gemeinsames Lager" (all spools of all persons) with person filter, tabs.
+// Step 7: form "Spule erfassen" (pick filament from catalog, level, count, save).
 // All data access goes through api.js.
 'use strict';
 
@@ -27,12 +28,14 @@ const store = {
 
 // ---------- State ----------
 const state = {
-  view: 'loading',   // loading | setupUrl | setupPerson | home | shared | settings | error
+  view: 'loading',   // loading | setupUrl | setupPerson | home | shared | edit | settings | error
   data: null,        // answer of Api.load()
   person: null,
   error: null,
   busy: false,
   draftUrl: '',      // keeps the typed link when the form is shown again
+  flash: null,       // short success message, shown once on the list view
+  edit: null,        // state of the form "Spule erfassen"
   // Each list view keeps its own search and filters
   filters: { home: emptyFilter(), shared: emptyFilter() },
   filterOpen: { home: false, shared: false }
@@ -298,11 +301,202 @@ function viewList() {
       <h1 class="dtitle">${shared ? 'Gemeinsames Lager' : 'Mein Lager'}</h1>
       <p class="dsub">${shared ? `${count} bei ${people} ${people === 1 ? 'Person' : 'Personen'}.` : `${count} an Lager.`}</p>
     </div>
+    ${state.flash ? `<p class="msg msg--ok" role="status">${esc(state.flash)}</p>` : ''}
+    ${shared ? '' : '<button class="btn btn--add" data-act="add">+ Spule erfassen</button>'}
     ${all.length ? filterBar() : ''}
     <div id="results"></div>`);
+  state.flash = null;
   const q = document.getElementById('f-q');
   if (q) q.oninput = () => { curFilter().q = q.value; updateResults(); };
   updateResults();
+}
+
+// ---------- Form "Spule erfassen" ----------
+const LEVELS = ['Voll', 'Halb Voll', 'Fast Leer', 'Leer', 'Gewicht'];
+const PICK_ROWS = [
+  { key: 'material', label: 'Material' },
+  { key: 'manufacturer', label: 'Hersteller' },
+  { key: 'series', label: 'Serie' },
+  { key: 'color', label: 'Farbe' }
+];
+const MAX_COUNT = 50;   // same limit as in the Apps Script
+
+function newEdit() {
+  return {
+    q: '',
+    sel: { material: '', manufacturer: '', series: '', color: '' },
+    level: 'Voll',
+    weight: '',
+    count: 1,
+    busy: false,
+    error: null
+  };
+}
+
+function catalogMatches(f, skipKey) {
+  const e = state.edit;
+  if (e.q) {
+    const hay = norm([f.manufacturer, f.material, f.series, f.color].join(' '));
+    if (!norm(e.q).split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
+  }
+  return PICK_ROWS.every(r => r.key === skipKey || !e.sel[r.key] || f[r.key] === e.sel[r.key]);
+}
+
+// Catalog entries that still fit the search and the chosen values
+function candidates() {
+  return (state.data.filaments || []).filter(f => catalogMatches(f));
+}
+
+// The chosen filament, as soon as exactly one catalog entry is left
+function chosenFilament() {
+  const c = candidates();
+  return c.length === 1 ? c[0] : null;
+}
+
+function pickRows() {
+  const e = state.edit;
+  const one = chosenFilament();
+  return PICK_ROWS.map(r => {
+    const values = [...new Set((state.data.filaments || [])
+      .filter(f => catalogMatches(f, r.key)).map(f => f[r.key]).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, 'de'));
+    const cur = e.sel[r.key] || (one ? one[r.key] : '');
+    return `<div class="frow"><span class="frow__k">${esc(r.label)}</span><div class="frow__v">
+      ${values.length
+        ? values.map(v => `<button type="button" class="fil-chip" data-pkey="${r.key}" data-pval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}</button>`).join('')
+        : '<span class="frow__none">Keine Treffer</span>'}
+    </div></div>`;
+  }).join('');
+}
+
+function pickPreview() {
+  const one = chosenFilament();
+  const n = candidates().length;
+  if (!one) {
+    return `<p class="pick-hint">${n
+      ? `Noch ${n} passende Filamente. Wähle weiter aus, bis eines übrig bleibt.`
+      : 'Kein Filament passt. Ändere die Suche oder hebe eine Auswahl auf.'}</p>`;
+  }
+  const img = /^https:\/\//i.test(one.image)
+    ? `<img src="${esc(one.image)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
+    : FIL_PH;
+  return `<div class="pick-sel">
+    <div class="fil-img">${img}</div>
+    <div class="pick-sel__txt">
+      <p class="fil-person">Gewählt</p>
+      <h3 class="fil-farbe">${esc(one.color)}</h3>
+      <p class="fil-mat">${esc([one.manufacturer, one.material, one.series].filter(Boolean).join(' · '))}</p>
+    </div></div>`;
+}
+
+// Redraw rows, preview and the save button (keeps the keyboard open while typing)
+function updateEdit() {
+  const e = state.edit;
+  const rows = document.getElementById('e-rows');
+  if (!rows) return;
+  rows.innerHTML = pickRows();
+  document.getElementById('e-preview').innerHTML = pickPreview();
+  const reset = document.getElementById('e-reset');
+  reset.hidden = !(e.q || Object.values(e.sel).some(Boolean));
+  document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', b.dataset.level === e.level));
+  document.getElementById('e-wbox').hidden = e.level !== 'Gewicht';
+  document.getElementById('e-count').textContent = e.count;
+  document.getElementById('e-minus').disabled = e.count <= 1;
+  document.getElementById('e-plus').disabled = e.count >= MAX_COUNT;
+  const err = document.getElementById('e-err');
+  err.innerHTML = e.error ? `<p class="msg msg--err" role="alert">${esc(e.error)}</p>` : '';
+  const save = document.getElementById('e-save');
+  save.disabled = e.busy || !chosenFilament();
+  save.textContent = e.busy ? 'Wird gespeichert …'
+    : `Speichern${e.count > 1 ? ' (' + e.count + ' Spulen)' : ''}`;
+}
+
+function viewEdit() {
+  const e = state.edit;
+  document.title = 'Spule erfassen · Filament-Sharing';
+  page(`
+    <div class="fil-head rise">
+      <p class="eyebrow">${esc(state.person)}</p>
+      <h1 class="dtitle">Spule erfassen</h1>
+      <p class="dsub">Filament wählen, Füllstand und Anzahl angeben.</p>
+    </div>
+    <form class="eform" id="e-form" autocomplete="off">
+      <div class="fbar">
+        <input class="input fbar__q" id="e-q" type="search" placeholder="Filament suchen …" value="${esc(e.q)}"
+          autocapitalize="off" autocorrect="off" spellcheck="false">
+      </div>
+      <div class="fpanel" id="e-rows"></div>
+      <p class="frow__reset" id="e-reset"><button type="button" class="linkbtn" data-act="pickReset">Auswahl löschen</button></p>
+      <div id="e-preview"></div>
+
+      <p class="lbl eform__k">Füllstand</p>
+      <div class="levels">${LEVELS.map(l =>
+        `<button type="button" class="fil-chip" data-level="${l}">${l}</button>`).join('')}</div>
+      <div class="wbox" id="e-wbox" hidden>
+        <label class="lbl" for="e-weight">Gewicht in Gramm</label>
+        <input class="input" id="e-weight" type="number" inputmode="numeric" min="1" max="5000" step="1" value="${esc(e.weight)}">
+        <p class="hint">Nur das Filament, ohne Spule.</p>
+      </div>
+
+      <p class="lbl eform__k">Anzahl</p>
+      <div class="stepper">
+        <button type="button" class="stepper__btn" id="e-minus" data-act="countMinus" aria-label="Eine weniger">−</button>
+        <span class="stepper__n" id="e-count" aria-live="polite">${e.count}</span>
+        <button type="button" class="stepper__btn" id="e-plus" data-act="countPlus" aria-label="Eine mehr">+</button>
+      </div>
+
+      <div id="e-err"></div>
+      <div class="eform__actions">
+        <button class="btn" type="submit" id="e-save">Speichern</button>
+        <button type="button" class="btn btn--ghost" data-act="home">Abbrechen</button>
+      </div>
+    </form>`);
+  const q = document.getElementById('e-q');
+  q.oninput = () => { state.edit.q = q.value; updateEdit(); };
+  // Enter in the search field only closes the keyboard, it must not save
+  q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); q.blur(); } };
+  const w = document.getElementById('e-weight');
+  w.oninput = () => { state.edit.weight = w.value; };
+  document.getElementById('e-form').onsubmit = ev => { ev.preventDefault(); saveEdit(); };
+  updateEdit();
+}
+
+async function saveEdit() {
+  const e = state.edit;
+  const fil = chosenFilament();
+  if (!fil || e.busy) return;
+  e.error = null;
+  let weight = null;
+  if (e.level === 'Gewicht') {
+    weight = Number(e.weight);
+    if (!Number.isInteger(weight) || weight < 1 || weight > 5000) {
+      e.error = 'Bitte ein Gewicht zwischen 1 und 5000 g eingeben (ganze Zahl).';
+      updateEdit();
+      return;
+    }
+  }
+  e.busy = true; updateEdit();
+  try {
+    const res = await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
+    const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
+    state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
+    state.edit = null;
+    await reloadQuiet();
+    go('home');
+  } catch (err) {
+    e.busy = false;
+    e.error = 'Speichern hat nicht geklappt. ' + errorText(err);
+    updateEdit();
+  }
+}
+
+// Load fresh data without the loading screen (old data stays if it fails)
+async function reloadQuiet() {
+  try {
+    state.data = await Api.load();
+    lastLoad = Date.now();
+    indexData();
+  } catch (err) { /* keep old data, the next refresh will catch up */ }
 }
 
 function viewSettings() {
@@ -339,6 +533,7 @@ function render() {
     setupPerson: viewSetupPerson,
     home: viewList,
     shared: viewList,
+    edit: viewEdit,
     settings: viewSettings,
     error: viewError
   })[state.view]();
@@ -415,6 +610,21 @@ app.addEventListener('click', e => {
     updateResults();
     return;
   }
+  const pk = e.target.closest('[data-pkey]');
+  if (pk && state.edit) {
+    const k = pk.dataset.pkey, v = pk.dataset.pval;
+    state.edit.sel[k] = state.edit.sel[k] === v ? '' : v;
+    state.edit.error = null;
+    updateEdit();
+    return;
+  }
+  const lv = e.target.closest('[data-level]');
+  if (lv && state.edit) {
+    state.edit.level = lv.dataset.level;
+    updateEdit();
+    if (state.edit.level === 'Gewicht') document.getElementById('e-weight').focus();
+    return;
+  }
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
@@ -424,6 +634,15 @@ app.addEventListener('click', e => {
   else if (act === 'changePerson') go('setupPerson');
   else if (act === 'changeUrl') { state.error = null; go('setupUrl'); }
   else if (act === 'reload') reload();
+  else if (act === 'add') { state.edit = newEdit(); go('edit'); }
+  else if (act === 'pickReset') {
+    state.edit.q = '';
+    state.edit.sel = { material: '', manufacturer: '', series: '', color: '' };
+    document.getElementById('e-q').value = '';
+    updateEdit();
+  }
+  else if (act === 'countMinus') { state.edit.count = Math.max(1, state.edit.count - 1); updateEdit(); }
+  else if (act === 'countPlus') { state.edit.count = Math.min(MAX_COUNT, state.edit.count + 1); updateEdit(); }
   else if (act === 'toggleFilter') { state.filterOpen[state.view] = !state.filterOpen[state.view]; updateResults(); }
   else if (act === 'resetFilter') {
     state.filters[state.view] = emptyFilter();
