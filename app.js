@@ -6,6 +6,7 @@
 // Step 6: "Gemeinsames Lager" (all spools of all persons) with person filter, tabs.
 // Step 7: form "Spule erfassen" (pick filament from catalog, level, count, save).
 // Step 8: tap an own tile to change or delete a spool (with a choice when stacked).
+// Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // All data access goes through api.js.
 'use strict';
 
@@ -323,6 +324,13 @@ const PICK_ROWS = [
   { key: 'color', label: 'Farbe' }
 ];
 const MAX_COUNT = 50;   // same limit as in the Apps Script
+// Same list as COLOR_FAMILIES in the Apps Script
+const COLOR_FAMILIES = ['Schwarz', 'Grau', 'Weiss', 'Beige', 'Braun', 'Gelb', 'Gold', 'Orange',
+  'Rot', 'Rosa', 'Lila', 'Blau', 'Türkis', 'Grün', 'Transparent', 'Mehrfarbig'];
+// Row key -> list in the answer of Api.load()
+const LIST_KEY = { manufacturer: 'manufacturers', material: 'materials', series: 'series', color: 'colors' };
+const ROW_LABEL = { manufacturer: 'Hersteller', material: 'Material', series: 'Serie', color: 'Farbe' };
+const ROW_NEW_TEXT = { manufacturer: 'neuen Hersteller', material: 'neues Material', series: 'neue Serie', color: 'neue Farbe' };
 
 // spool = null for a new spool, or an existing spool to change
 function newEdit(spool) {
@@ -337,7 +345,9 @@ function newEdit(spool) {
     count: 1,
     busy: false,
     confirmDelete: false,
-    error: null
+    error: null,
+    created: {},   // names that do not exist yet: key -> {name, family}
+    full: null     // open "+" panel: {key, q, confirm, family}
   };
 }
 
@@ -390,8 +400,32 @@ function candidates() {
 
 // The chosen filament, as soon as exactly one catalog entry is left
 function chosenFilament() {
+  const e = state.edit;
+  if (PICK_ROWS.every(r => e.sel[r.key])) {
+    return (state.data.filaments || []).find(f => PICK_ROWS.every(r => f[r.key] === e.sel[r.key])) || null;
+  }
   const c = candidates();
   return c.length === 1 ? c[0] : null;
+}
+
+// All four values chosen, but this combination is not in the catalog yet
+function isNewCombo() {
+  const e = state.edit;
+  return !e.spoolId && PICK_ROWS.every(r => e.sel[r.key]) && !chosenFilament();
+}
+
+// Parts for Api.createAndAddSpools: {nr} for existing names, {name[, family]} for new ones
+function selForCreate() {
+  const e = state.edit;
+  const out = {};
+  PICK_ROWS.forEach(r => {
+    const name = e.sel[r.key];
+    const c = e.created[r.key];
+    if (c) { out[r.key] = r.key === 'color' ? { name: c.name, family: c.family } : { name: c.name }; return; }
+    const hit = ((state.data.lists || {})[LIST_KEY[r.key]] || []).find(x => x.name === name);
+    out[r.key] = hit ? { nr: hit.nr } : { name };
+  });
+  return out;
 }
 
 function pickRows() {
@@ -402,10 +436,14 @@ function pickRows() {
       .filter(f => catalogMatches(f, r.key)).map(f => f[r.key]).filter(Boolean))]
       .sort((a, b) => a.localeCompare(b, 'de'));
     const cur = e.sel[r.key] || (one ? one[r.key] : '');
+    if (cur && !values.includes(cur)) values.unshift(cur);
+    const plus = e.spoolId ? ''
+      : `<button type="button" class="fil-chip fil-chip--plus" data-act="fullOpen" data-key="${r.key}" aria-label="${esc(r.label)} aus ganzer Liste wählen">+</button>`;
     return `<div class="frow"><span class="frow__k">${esc(r.label)}</span><div class="frow__v">
       ${values.length
-        ? values.map(v => `<button type="button" class="fil-chip" data-pkey="${r.key}" data-pval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}</button>`).join('')
+        ? values.map(v => `<button type="button" class="fil-chip" data-pkey="${r.key}" data-pval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}${e.created[r.key] && e.created[r.key].name === v ? ' <span class="chip-new">neu</span>' : ''}</button>`).join('')
         : '<span class="frow__none">Keine Treffer</span>'}
+      ${plus}
     </div></div>`;
   }).join('');
 }
@@ -413,10 +451,23 @@ function pickRows() {
 function pickPreview() {
   const one = chosenFilament();
   const n = candidates().length;
+  if (!one && isNewCombo()) {
+    const e = state.edit;
+    const news = PICK_ROWS.filter(r => e.created[r.key]).map(r =>
+      `${ROW_LABEL[r.key]} „${esc(e.created[r.key].name)}“${r.key === 'color' ? ' (' + esc(e.created[r.key].family) + ')' : ''}`);
+    return `<div class="pick-sel pick-sel--new">
+      <div class="fil-img">${FIL_PH}</div>
+      <div class="pick-sel__txt">
+        <p class="fil-person">Neues Filament</p>
+        <h3 class="fil-farbe">${esc(e.sel.color)}</h3>
+        <p class="fil-mat">${esc([e.sel.manufacturer, e.sel.material, e.sel.series].join(' · '))}</p>
+        <p class="hint">Wird beim Speichern im Katalog ergänzt (ohne Bild).${news.length ? ' Neu kommen dazu: ' + news.join(', ') + '.' : ''}</p>
+      </div></div>`;
+  }
   if (!one) {
     return `<p class="pick-hint">${n
       ? `Noch ${n} passende Filamente. Wähle weiter aus, bis eines übrig bleibt.`
-      : 'Kein Filament passt. Ändere die Suche oder hebe eine Auswahl auf.'}</p>`;
+      : 'Kein Filament im Katalog passt. Ändere die Auswahl oder wähle die übrigen Reihen mit „+“ aus der ganzen Liste.'}</p>`;
   }
   const img = /^https:\/\//i.test(one.image)
     ? `<img src="${esc(one.image)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
@@ -428,6 +479,69 @@ function pickPreview() {
       <h3 class="fil-farbe">${esc(one.color)}</h3>
       <p class="fil-mat">${esc([one.manufacturer, one.material, one.series].filter(Boolean).join(' · '))}</p>
     </div></div>`;
+}
+
+// ---------- "+" panel: whole list of one row ----------
+function fullList() {
+  const f = state.edit.full;
+  const all = ((state.data.lists || {})[LIST_KEY[f.key]] || []).map(x => x.name);
+  const q = norm(f.q.trim());
+  return all.filter(n => !q || norm(n).includes(q)).sort((a, b) => a.localeCompare(b, 'de'));
+}
+
+function fullBody() {
+  const f = state.edit.full;
+  const text = f.q.trim();
+  if (f.confirm) {
+    const isColor = f.key === 'color';
+    return `<div class="fconfirm">
+      <p>„${esc(text)}“ als ${ROW_NEW_TEXT[f.key]} anlegen?</p>
+      ${isColor ? `<p class="lbl">Farbfamilie</p><div class="frow__v">${COLOR_FAMILIES.map(fam =>
+        `<button type="button" class="fil-chip" data-family="${esc(fam)}" aria-pressed="${fam === f.family}">${esc(fam)}</button>`).join('')}</div>` : ''}
+      <p class="hint">Gespeichert wird erst mit „Speichern“ unten.</p>
+      <div class="eform__actions eform__actions--row">
+        <button type="button" class="btn" data-act="fullCreate"${isColor && !f.family ? ' disabled' : ''}>Ja, anlegen</button>
+        <button type="button" class="btn btn--ghost" data-act="fullNo">Nein</button>
+      </div></div>`;
+  }
+  const list = fullList();
+  const exact = list.some(n => norm(n) === norm(text));
+  return `${list.length
+      ? `<div class="frow__v flist">${list.map(n =>
+          `<button type="button" class="fil-chip" data-fullpick="${esc(n)}" aria-pressed="${n === state.edit.sel[f.key]}">${esc(n)}</button>`).join('')}</div>`
+      : '<p class="frow__none">Nichts gefunden.</p>'}
+    ${text && !exact ? `<button type="button" class="btn btn--ghost flist__new" data-act="fullAsk">Neu anlegen: ${esc(text)}</button>` : ''}`;
+}
+
+function viewFull() {
+  const box = document.getElementById('e-full');
+  const f = state.edit.full;
+  if (!f) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="fpanel fpanel--full">
+    <div class="ffull__head"><span class="lbl">${ROW_LABEL[f.key]}: ganze Liste</span>
+      <button type="button" class="linkbtn" data-act="fullClose">Schliessen</button></div>
+    <input class="input" id="e-fq" type="search" placeholder="Suchen oder neu eingeben …" value="${esc(f.q)}"
+      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div id="e-fbody">${fullBody()}</div></div>`;
+  const q = document.getElementById('e-fq');
+  q.oninput = () => { f.q = q.value; f.confirm = false; document.getElementById('e-fbody').innerHTML = fullBody(); };
+  q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); q.blur(); } };
+}
+
+function updateFullBody() {
+  const b = document.getElementById('e-fbody');
+  if (b) b.innerHTML = fullBody();
+}
+
+// Take a value from the "+" panel into the row
+function setFromFull(key, name, created) {
+  const e = state.edit;
+  e.sel[key] = name;
+  if (created) e.created[key] = created; else delete e.created[key];
+  e.full = null;
+  e.error = null;
+  viewFull();
+  updateEdit();
 }
 
 // Redraw rows, preview and the save button (keeps the keyboard open while typing)
@@ -457,7 +571,7 @@ function updateEdit() {
   const err = document.getElementById('e-err');
   err.innerHTML = e.error ? `<p class="msg msg--err" role="alert">${esc(e.error)}</p>` : '';
   const save = document.getElementById('e-save');
-  save.disabled = e.busy || !chosenFilament();
+  save.disabled = e.busy || !(chosenFilament() || isNewCombo());
   save.textContent = e.busy ? 'Wird gespeichert …'
     : `Speichern${!e.spoolId && e.count > 1 ? ' (' + e.count + ' Spulen)' : ''}`;
 }
@@ -478,6 +592,7 @@ function viewEdit() {
           autocapitalize="off" autocorrect="off" spellcheck="false">
       </div>
       <div class="fpanel" id="e-rows"></div>
+      <div id="e-full"></div>
       <p class="frow__reset" id="e-reset"><button type="button" class="linkbtn" data-act="pickReset">Auswahl löschen</button></p>
       <div id="e-preview"></div>
 
@@ -517,7 +632,8 @@ function viewEdit() {
 async function saveEdit() {
   const e = state.edit;
   const fil = chosenFilament();
-  if (!fil || e.busy) return;
+  const create = !fil && isNewCombo();
+  if ((!fil && !create) || e.busy) return;
   e.error = null;
   let weight = null;
   if (e.level === 'Gewicht') {
@@ -536,7 +652,9 @@ async function saveEdit() {
         ? `Spule #${e.spoolId} ist als leer markiert und jetzt ausgeblendet.`
         : `Spule #${e.spoolId} geändert.`;
     } else {
-      const res = await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
+      const res = create
+        ? await Api.createAndAddSpools(state.person, selForCreate(), e.level, weight, e.count)
+        : await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
       const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
       state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
     }
@@ -701,10 +819,15 @@ app.addEventListener('click', e => {
   if (pk && state.edit) {
     const k = pk.dataset.pkey, v = pk.dataset.pval;
     state.edit.sel[k] = state.edit.sel[k] === v ? '' : v;
+    if (state.edit.created[k] && state.edit.sel[k] !== state.edit.created[k].name) delete state.edit.created[k];
     state.edit.error = null;
     updateEdit();
     return;
   }
+  const fp = e.target.closest('[data-fullpick]');
+  if (fp && state.edit && state.edit.full) { setFromFull(state.edit.full.key, fp.dataset.fullpick, null); return; }
+  const fam = e.target.closest('[data-family]');
+  if (fam && state.edit && state.edit.full) { state.edit.full.family = fam.dataset.family; updateFullBody(); return; }
   const lv = e.target.closest('[data-level]');
   if (lv && state.edit) {
     state.edit.level = lv.dataset.level;
@@ -725,9 +848,26 @@ app.addEventListener('click', e => {
   else if (act === 'deleteAsk') { state.edit.confirmDelete = true; updateEdit(); }
   else if (act === 'deleteNo') { state.edit.confirmDelete = false; updateEdit(); }
   else if (act === 'deleteYes') deleteEdit();
+  else if (act === 'fullOpen') {
+    state.edit.full = { key: b.dataset.key, q: '', confirm: false, family: '' };
+    viewFull();
+    document.getElementById('e-full').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  else if (act === 'fullClose') { state.edit.full = null; viewFull(); }
+  else if (act === 'fullAsk') { state.edit.full.confirm = true; updateFullBody(); }
+  else if (act === 'fullNo') { state.edit.full.confirm = false; updateFullBody(); }
+  else if (act === 'fullCreate') {
+    const f = state.edit.full;
+    const name = f.q.trim().replace(/\s+/g, ' ');
+    if (!name || (f.key === 'color' && !f.family)) return;
+    setFromFull(f.key, name, { name, family: f.key === 'color' ? f.family : '' });
+  }
   else if (act === 'pickReset') {
     state.edit.q = '';
     state.edit.sel = { material: '', manufacturer: '', series: '', color: '' };
+    state.edit.created = {};
+    state.edit.full = null;
+    viewFull();
     document.getElementById('e-q').value = '';
     updateEdit();
   }

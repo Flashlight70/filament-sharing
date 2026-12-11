@@ -192,3 +192,14 @@ main.classic{
 .linkbtn--danger{color:#8C1D18;border-color:#B3261E}
 .btn--danger{background:#B3261E;border-color:#B3261E}
 .btn--danger:hover{background:#8C1D18;border-color:#8C1D18}
+
+/* ---------- Step 9: "+" panel and new entries ---------- */
+.fil-chip--plus{font-size:15px;line-height:1;padding:5px 12px;color:var(--brand);border-color:var(--brand);border-style:dashed}
+.chip-new{font-size:9px;letter-spacing:.1em;padding:0 4px;margin-left:4px;background:var(--brand);color:var(--paper)}
+.fpanel--full{border:1.5px solid var(--brand);padding:12px;display:flex;flex-direction:column;gap:10px}
+.ffull__head{display:flex;justify-content:space-between;align-items:center}
+.flist{max-height:260px;overflow-y:auto;padding:2px}
+.flist__new{width:100%;text-align:left}
+.fconfirm{display:flex;flex-direction:column;gap:10px}
+.fconfirm p{margin:0}
+.pick-sel--new{border-style:dashed;border-color:var(--brand)}
