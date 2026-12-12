@@ -9,10 +9,11 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// Step 12a: clear button "x" in all search fields, phone back button (and ESC) closes menus first.
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.1';   // shown in the settings, raise with each release
+const APP_VERSION = '1.2';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -84,6 +85,78 @@ function errBox() {
   return state.error ? `<p class="msg msg--err" role="alert">${esc(state.error)}</p>` : '';
 }
 
+// ---------- Clear button for search fields ----------
+// Our own "x", because iPhones do not show one in search fields
+function clearBtn(id, value) {
+  return `<button type="button" class="qclear" data-clear="${id}" aria-label="Suche löschen"${value ? '' : ' hidden'}>×</button>`;
+}
+app.addEventListener('input', e => {
+  const btn = e.target.id && document.querySelector(`[data-clear="${e.target.id}"]`);
+  if (btn) btn.hidden = !e.target.value;
+});
+
+// ---------- Back button of the phone ----------
+// Every menu that opens (filter, form, "+" list, settings, ...) adds a step to the
+// browser history. The back button then closes the top menu first. Only on the
+// start page does it leave the app or go to the previous page.
+const layers = [];        // open menus, the last one is on top
+let afterBack = null;     // what to do once the history has gone back
+
+function openLayer(name) {
+  layers.push(name);
+  history.pushState({ fsDepth: layers.length }, '');
+}
+
+// Close the top menu the same way the back button does
+function back() {
+  if (layers.length) history.back();
+  else go(VIEWER ? 'shared' : 'home');
+}
+
+// Close all menus, then run fn (e.g. show the start page after saving)
+function backToStart(fn) {
+  if (!layers.length) { fn(); return; }
+  afterBack = fn;
+  history.go(-layers.length);
+}
+
+// Undo one menu; returns the view to show, or null if only a part changed
+function closeLayer(name) {
+  // "filter:home" or "filter:shared": the filter panel of that list
+  if (name.startsWith('filter:')) { state.filterOpen[name.slice(7)] = false; updateResults(); return null; }
+  if (name === 'full') { if (state.edit) { state.edit.full = null; viewFull(); } return null; }
+  if (name === 'edit') {
+    state.edit = null;
+    return layers[layers.length - 1] === 'choose' ? 'choose' : listViewBelow();
+  }
+  if (name === 'choose' || name === 'settings') return listViewBelow();
+  if (name === 'shared') return 'home';
+  return null;
+}
+
+// The list view that lies under the remaining menus
+function listViewBelow() {
+  return !VIEWER && layers.includes('shared') ? 'shared' : (VIEWER ? 'shared' : 'home');
+}
+
+window.addEventListener('popstate', ev => {
+  const depth = (ev.state && ev.state.fsDepth) || 0;
+  let view = null;
+  while (layers.length > depth) {
+    const v = closeLayer(layers.pop());
+    if (v) view = v;
+  }
+  const fn = afterBack;
+  afterBack = null;
+  if (fn) fn();
+  else if (view) go(view);
+});
+
+// ESC on a computer works like the back button, but never leaves the app
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && layers.length) { e.preventDefault(); back(); }
+});
+
 // ---------- Views ----------
 function viewLoading() {
   document.title = 'Filament-Sharing';
@@ -122,7 +195,7 @@ function viewSetupPerson() {
     ${people.length
       ? `<ul class="pick">${people.map(p => `<li><button class="pick__btn" data-person="${esc(p)}"${p === state.person ? ' aria-current="true"' : ''}>${esc(p)}</button></li>`).join('')}</ul>`
       : '<p class="empty">Noch keine Personen angelegt.</p>'}
-    ${first ? '' : '<p class="back-row"><button class="linkbtn" data-act="home">Abbrechen</button></p>'}`,
+    ${first ? '' : '<p class="back-row"><button class="linkbtn" data-act="back">Abbrechen</button></p>'}`,
     { settings: !first });
 }
 
@@ -238,8 +311,8 @@ function activeFilterCount() {
 function filterBar() {
   const n = activeFilterCount();
   return `<div class="fbar">
-    <input class="input fbar__q" id="f-q" type="search" placeholder="Suchen …"
-      value="${esc(curFilter().q)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="qwrap"><input class="input fbar__q" id="f-q" type="search" placeholder="Suchen …"
+      value="${esc(curFilter().q)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('f-q', curFilter().q)}</div>
     <button class="fil-chip fbar__toggle" data-act="toggleFilter" aria-expanded="${state.filterOpen[state.view]}" aria-pressed="${n > 0}">Filter${n ? ' (' + n + ')' : ''}</button>
   </div>
   <div id="f-panel"></div>`;
@@ -369,9 +442,11 @@ function openSpools(ids) {
     const sp = ownSpool(ids[0]);
     if (!sp) return;
     state.edit = newEdit(sp);
+    openLayer('edit');
     go('edit');
   } else {
     state.choose = ids;
+    openLayer('choose');
     go('choose');
   }
 }
@@ -389,7 +464,7 @@ function viewChoose() {
     </div>
     <ul class="pick">${list.map(s => `<li><button class="pick__btn" data-spool="${esc(s.spoolId)}">
       <span class="pick__nr">#${esc(s.spoolId)}</span><span class="pick__sub">${esc(levelText(s))}</span></button></li>`).join('')}</ul>
-    <p class="back-row"><button class="btn btn--ghost" data-act="home">Zurück</button></p>`);
+    <p class="back-row"><button class="btn btn--ghost" data-act="back">Zurück</button></p>`);
 }
 
 function catalogMatches(f, skipKey) {
@@ -528,8 +603,8 @@ function viewFull() {
   box.innerHTML = `<div class="fpanel fpanel--full">
     <div class="ffull__head"><span class="lbl">${ROW_LABEL[f.key]}: ganze Liste</span>
       <button type="button" class="linkbtn" data-act="fullClose">Schliessen</button></div>
-    <input class="input" id="e-fq" type="search" placeholder="Suchen oder neu eingeben …" value="${esc(f.q)}"
-      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="qwrap"><input class="input" id="e-fq" type="search" placeholder="Suchen oder neu eingeben …" value="${esc(f.q)}"
+      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('e-fq', f.q)}</div>
     <div id="e-fbody">${fullBody()}</div></div>`;
   const q = document.getElementById('e-fq');
   q.oninput = () => { f.q = q.value; f.confirm = false; document.getElementById('e-fbody').innerHTML = fullBody(); };
@@ -546,10 +621,9 @@ function setFromFull(key, name, created) {
   const e = state.edit;
   e.sel[key] = name;
   if (created) e.created[key] = created; else delete e.created[key];
-  e.full = null;
   e.error = null;
-  viewFull();
   updateEdit();
+  back();   // closes the "+" list
 }
 
 // Redraw rows, preview and the save button (keeps the keyboard open while typing)
@@ -596,8 +670,8 @@ function viewEdit() {
     </div>
     <form class="eform" id="e-form" autocomplete="off">
       <div class="fbar">
-        <input class="input fbar__q" id="e-q" type="search" placeholder="Filament suchen …" value="${esc(e.q)}"
-          autocapitalize="off" autocorrect="off" spellcheck="false">
+        <div class="qwrap"><input class="input fbar__q" id="e-q" type="search" placeholder="Filament suchen …" value="${esc(e.q)}"
+          autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('e-q', e.q)}</div>
       </div>
       <div class="fpanel" id="e-rows"></div>
       <div id="e-full"></div>
@@ -623,7 +697,7 @@ function viewEdit() {
       <div id="e-err"></div>
       <div class="eform__actions">
         <button class="btn" type="submit" id="e-save">Speichern</button>
-        <button type="button" class="btn btn--ghost" data-act="home">Abbrechen</button>
+        <button type="button" class="btn btn--ghost" data-act="back">Abbrechen</button>
       </div>
       ${change ? '<div class="eform__del" id="e-del"></div>' : ''}
     </form>`);
@@ -666,9 +740,8 @@ async function saveEdit() {
       const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
       state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
     }
-    state.edit = null;
     await reloadQuiet();
-    go('home');
+    backToStart(() => { state.edit = null; go('home'); });
   } catch (err) {
     e.busy = false;
     e.error = 'Speichern hat nicht geklappt. ' + errorText(err);
@@ -683,9 +756,8 @@ async function deleteEdit() {
   try {
     await Api.deleteSpool(state.person, e.spoolId);
     state.flash = `Spule #${e.spoolId} gelöscht.`;
-    state.edit = null;
     await reloadQuiet();
-    go('home');
+    backToStart(() => { state.edit = null; go('home'); });
   } catch (err) {
     e.busy = false;
     e.confirmDelete = false;
@@ -720,7 +792,7 @@ function viewSettings() {
         <button class="linkbtn" data-act="reload">Neu laden</button></li>
       <li><span class="setlist__k">Version</span><span class="setlist__v">${APP_VERSION}</span><span></span></li>
     </ul>
-    <p class="back-row"><button class="btn btn--ghost" data-act="home">Zurück</button></p>`, { settings: false });
+    <p class="back-row"><button class="btn btn--ghost" data-act="back">Zurück</button></p>`, { settings: false });
 }
 
 function viewError() {
@@ -814,11 +886,21 @@ async function reload() {
 
 // One click handler for all buttons
 app.addEventListener('click', e => {
+  const clr = e.target.closest('[data-clear]');
+  if (clr) {
+    const input = document.getElementById(clr.dataset.clear);
+    if (input) {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    }
+    return;
+  }
   const pick = e.target.closest('[data-person]');
   if (pick) {
     state.person = pick.dataset.person;
     store.set(STORE_PERSON, state.person);
-    go('home');
+    backToStart(() => go('home'));
     return;
   }
   const chip = e.target.closest('[data-fkey]');
@@ -834,7 +916,7 @@ app.addEventListener('click', e => {
   const one = e.target.closest('[data-spool]');
   if (one) {
     const sp = ownSpool(one.dataset.spool);
-    if (sp) { state.edit = newEdit(sp); go('edit'); }
+    if (sp) { state.edit = newEdit(sp); openLayer('edit'); go('edit'); }
     return;
   }
   const pk = e.target.closest('[data-pkey]');
@@ -860,22 +942,27 @@ app.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
-  if (act === 'settings') go('settings');
-  else if (act === 'tab') { if (state.view !== b.dataset.tab) go(b.dataset.tab); }
-  else if (act === 'home') go(state.person ? 'home' : 'setupPerson');
+  if (act === 'settings') { openLayer('settings'); go('settings'); }
+  else if (act === 'tab') {
+    if (state.view === b.dataset.tab) return;
+    if (b.dataset.tab === 'shared') { openLayer('shared'); go('shared'); }
+    else backToStart(() => go('home'));   // "Mein Lager" is the start page
+  }
+  else if (act === 'back') back();
   else if (act === 'changePerson') go('setupPerson');
   else if (act === 'changeUrl') { state.error = null; go('setupUrl'); }
-  else if (act === 'reload') reload();
-  else if (act === 'add') { state.edit = newEdit(null); go('edit'); }
+  else if (act === 'reload') { if (state.view === 'settings') backToStart(reload); else reload(); }
+  else if (act === 'add') { state.edit = newEdit(null); openLayer('edit'); go('edit'); }
   else if (act === 'deleteAsk') { state.edit.confirmDelete = true; updateEdit(); }
   else if (act === 'deleteNo') { state.edit.confirmDelete = false; updateEdit(); }
   else if (act === 'deleteYes') deleteEdit();
   else if (act === 'fullOpen') {
+    if (!state.edit.full) openLayer('full');
     state.edit.full = { key: b.dataset.key, q: '', confirm: false, family: '' };
     viewFull();
     document.getElementById('e-full').scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
-  else if (act === 'fullClose') { state.edit.full = null; viewFull(); }
+  else if (act === 'fullClose') back();
   else if (act === 'fullAsk') { state.edit.full.confirm = true; updateFullBody(); }
   else if (act === 'fullNo') { state.edit.full.confirm = false; updateFullBody(); }
   else if (act === 'fullCreate') {
@@ -888,18 +975,21 @@ app.addEventListener('click', e => {
     state.edit.q = '';
     state.edit.sel = { material: '', manufacturer: '', series: '', color: '' };
     state.edit.created = {};
-    state.edit.full = null;
-    viewFull();
     document.getElementById('e-q').value = '';
+    document.querySelector('[data-clear="e-q"]').hidden = true;
     updateEdit();
+    if (state.edit.full) back();
   }
   else if (act === 'countMinus') { state.edit.count = Math.max(1, state.edit.count - 1); updateEdit(); }
   else if (act === 'countPlus') { state.edit.count = Math.min(MAX_COUNT, state.edit.count + 1); updateEdit(); }
-  else if (act === 'toggleFilter') { state.filterOpen[state.view] = !state.filterOpen[state.view]; updateResults(); }
+  else if (act === 'toggleFilter') {
+    if (state.filterOpen[state.view]) back();
+    else { state.filterOpen[state.view] = true; openLayer('filter:' + state.view); updateResults(); }
+  }
   else if (act === 'resetFilter') {
     state.filters[state.view] = emptyFilter();
     const q = document.getElementById('f-q');
-    if (q) q.value = '';
+    if (q) { q.value = ''; document.querySelector('[data-clear="f-q"]').hidden = true; }
     updateResults();
   }
 });
@@ -955,6 +1045,7 @@ function startViewer() {
 }
 
 (function start() {
+  history.replaceState({ fsDepth: 0 }, '');
   if (VIEWER) {
     startViewer();
     // A new link opened while the page is open

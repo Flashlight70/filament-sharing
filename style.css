@@ -209,3 +209,11 @@ main.classic{
 @media (display-mode: standalone){
   .page-surface{margin-top:max(clamp(10px,2.5vw,22px), env(safe-area-inset-top))}
 }
+
+/* ---------- Step 12a: own clear button in search fields ---------- */
+.qwrap{position:relative;flex:1;min-width:0;display:flex}
+.qwrap .input{flex:1;padding-right:44px}
+/* hide the browser's own "x" so there is only one everywhere */
+input[type="search"]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;display:none}
+.qclear{position:absolute;right:0;top:0;bottom:0;width:44px;border:0;background:none;color:var(--ink-2);font-size:22px;line-height:1;cursor:pointer}
+.qclear:hover{color:var(--ink)}
