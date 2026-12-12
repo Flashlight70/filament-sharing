@@ -217,3 +217,39 @@ main.classic{
 input[type="search"]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;display:none}
 .qclear{position:absolute;right:0;top:0;bottom:0;width:44px;border:0;background:none;color:var(--ink-2);font-size:22px;line-height:1;cursor:pointer}
 .qclear:hover{color:var(--ink)}
+
+/* ---------- Step 12b: form in steps ---------- */
+.steps{margin-top:8px;border:1px solid var(--rule);background:var(--card)}
+/* closed step: one line with label, value and "ändern" */
+.pstep{display:grid;grid-template-columns:110px 1fr auto;gap:10px;align-items:center;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--rule-soft);padding:12px 14px;font:inherit;color:var(--ink);cursor:pointer}
+.pstep:last-child{border-bottom:0}
+.pstep:hover{background:#fff}
+.pstep__k{font-family:var(--mono);font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-2);margin:0}
+.pstep__v{font-family:var(--disp);font-size:18px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pstep__edit{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--brand)}
+.pstep--todo{cursor:default}
+.pstep--todo .pstep__v{color:var(--rule)}
+.pstep--todo:hover{background:none}
+/* open step */
+.popen{padding:14px;border-bottom:1px solid var(--rule-soft);background:#fff;box-shadow:inset 3px 0 0 var(--brand)}
+.popen:last-child{border-bottom:0}
+.popen__k{margin-bottom:10px;color:var(--ink)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px}
+.pcell{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:42px;padding:0 10px;font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--ink);background:var(--card);border:1px solid var(--rule);cursor:pointer}
+.pcell__t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcell--wide{grid-column:span 2}
+.pcell:hover{border-color:var(--brand)}
+.pcell[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.pcell--plus{color:var(--brand);border:1px dashed var(--brand);background:transparent}
+/* color list: picture + name, one per line (two columns on wide screens) */
+.plist{display:grid;grid-template-columns:1fr;gap:6px;margin-bottom:6px}
+@media (min-width:640px){.plist{grid-template-columns:1fr 1fr}}
+.prow{display:flex;align-items:center;gap:12px;min-width:0;padding:4px 12px 4px 4px;text-align:left;font-family:var(--disp);font-size:18px;color:var(--ink);background:var(--card);border:1px solid var(--rule);cursor:pointer}
+.prow:hover{border-color:var(--brand)}
+.prow[aria-pressed="true"]{border-color:var(--ink);box-shadow:inset 3px 0 0 var(--brand)}
+.prow__img{flex:none;width:44px;height:44px;background:#fff;display:flex;align-items:center;justify-content:center;color:var(--rule)}
+.prow__img img{width:100%;height:100%;object-fit:contain}
+.prow__img svg{width:60%;height:auto}
+.prow__t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:380px){.pgrid{grid-template-columns:1fr 1fr}.pstep{grid-template-columns:90px 1fr auto}}
+.prow--long{font-size:15px}

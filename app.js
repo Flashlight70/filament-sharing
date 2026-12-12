@@ -9,11 +9,12 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// Step 12b: form in steps (material, manufacturer, series, color family, color).
 // Step 12a: clear button "x" in all search fields, phone back button (and ESC) closes menus first.
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.2';   // shown in the settings, raise with each release
+const APP_VERSION = '1.3';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -221,6 +222,10 @@ function indexData() {
   filamentByFid = new Map((state.data.filaments || []).map(f => [f.fid, f]));
   const colors = (state.data.lists && state.data.lists.colors) || [];
   familyByColorNr = new Map(colors.map(c => [c.nr, c.family || '']));
+  // Every catalog entry also knows its color family
+  (state.data.filaments || []).forEach(f => {
+    f.family = familyByColorNr.get(String(f.fid).split('-')[3]) || '';
+  });
 }
 
 function levelText(s) {
@@ -427,6 +432,8 @@ function newEdit(spool) {
     busy: false,
     confirmDelete: false,
     error: null,
+    fam: '',       // chosen color family (only narrows the color list)
+    open: null,    // step the user opened again with "ändern"
     created: {},   // names that do not exist yet: key -> {name, family}
     full: null     // open "+" panel: {key, q, confirm, family}
   };
@@ -467,13 +474,16 @@ function viewChoose() {
     <p class="back-row"><button class="btn btn--ghost" data-act="back">Zurück</button></p>`);
 }
 
-function catalogMatches(f, skipKey) {
+// skip: one key or a list of keys to ignore (to see what that step can still offer)
+function catalogMatches(f, skip) {
   const e = state.edit;
+  const skipped = k => k === skip || (Array.isArray(skip) && skip.includes(k));
   if (e.q) {
-    const hay = norm([f.manufacturer, f.material, f.series, f.color].join(' '));
+    const hay = norm([f.manufacturer, f.material, f.series, f.color, f.family].join(' '));
     if (!norm(e.q).split(/\s+/).filter(Boolean).every(w => hay.includes(w))) return false;
   }
-  return PICK_ROWS.every(r => r.key === skipKey || !e.sel[r.key] || f[r.key] === e.sel[r.key]);
+  if (e.fam && !skipped('family') && f.family !== e.fam) return false;
+  return PICK_ROWS.every(r => skipped(r.key) || !e.sel[r.key] || f[r.key] === e.sel[r.key]);
 }
 
 // Catalog entries that still fit the search and the chosen values
@@ -511,24 +521,137 @@ function selForCreate() {
   return out;
 }
 
+// ---------- Steps of the form ----------
+const STEPS = [
+  { key: 'material', label: 'Material' },
+  { key: 'manufacturer', label: 'Hersteller' },
+  { key: 'series', label: 'Serie' },
+  { key: 'family', label: 'Farbfamilie' },
+  { key: 'color', label: 'Farbe' }
+];
+const FAMILY_STEP_FROM = 9;   // the family step only appears with more than 8 colors to choose from
+
+function uniqueSorted(list) {
+  return [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+}
+
+// Values a step can offer: it only depends on the steps before it (and the search)
+function stepValues(key) {
+  const fil = state.data.filaments || [];
+  const skip = STEPS.slice(STEPS.findIndex(st => st.key === key)).map(st => st.key);
+  const fits = fil.filter(f => catalogMatches(f, skip));
+  if (key === 'family') {
+    const fams = new Set(fits.map(f => f.family));
+    return COLOR_FAMILIES.filter(x => fams.has(x));    // same order as the family list
+  }
+  return uniqueSorted(fits.map(f => f[key]));
+}
+
+function colorFamilyOf(name) {
+  const c = ((state.data.lists || {}).colors || []).find(x => x.name === name);
+  return c ? c.family : '';
+}
+
+// Is the family step needed? Not when a color is already set or only a few colors are left
+function familyNeeded() {
+  const e = state.edit;
+  if (e.sel.color) return false;
+  const colors = new Set((state.data.filaments || [])
+    .filter(f => catalogMatches(f, ['family', 'color'])).map(f => f.color));
+  return colors.size >= FAMILY_STEP_FROM;
+}
+
+// Current value of a step: chosen, or the only one left
+function stepValue(key) {
+  const e = state.edit;
+  if (key === 'family') {
+    if (e.fam) return e.fam;
+    if (e.sel.color) return e.created.color ? e.created.color.family : colorFamilyOf(e.sel.color);
+    const v = stepValues('family');
+    return v.length === 1 ? v[0] : '';
+  }
+  if (e.sel[key]) return e.sel[key];
+  const v = stepValues(key);
+  return v.length === 1 ? v[0] : '';
+}
+
+function visibleSteps() {
+  return STEPS.filter(st => st.key !== 'family' || familyNeeded() || state.edit.fam);
+}
+
+// The step that is open: the one the user picked, else the first without a value
+function openStep() {
+  const e = state.edit;
+  const steps = visibleSteps();
+  if (e.open && steps.some(st => st.key === e.open)) return e.open;
+  const first = steps.find(st => !stepValue(st.key));
+  return first ? first.key : null;
+}
+
+// Grid cell for material, manufacturer, series, family (one line, long names get two cells)
+function pickCell(key, v, cur) {
+  const wide = v.length > 14 ? ' pcell--wide' : '';
+  const isNew = e => e.created[key] && e.created[key].name === v;
+  return `<button type="button" class="pcell${wide}" data-pkey="${key}" data-pval="${esc(v)}" aria-pressed="${v === cur}" title="${esc(v)}">
+    <span class="pcell__t">${esc(v)}</span>${isNew(state.edit) ? '<span class="chip-new">neu</span>' : ''}</button>`;
+}
+
+// Row in the color list: small picture of the spool, then the name
+function colorRow(v, cur) {
+  const pic = (state.data.filaments || []).find(f => f.color === v && f.image && catalogMatches(f, ['color', 'family']));
+  const img = pic && /^https:\/\//i.test(pic.image)
+    ? `<img src="${esc(pic.image)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
+    : FIL_PH;
+  const isNew = state.edit.created.color && state.edit.created.color.name === v;
+  const long = v.length > 24 ? ' prow--long' : '';   // smaller text instead of cutting it off
+  return `<button type="button" class="prow${long}" data-pkey="color" data-pval="${esc(v)}" aria-pressed="${v === cur}">
+    <span class="prow__img">${img}</span><span class="prow__t">${esc(v)}</span>${isNew ? '<span class="chip-new">neu</span>' : ''}</button>`;
+}
+
 function pickRows() {
   const e = state.edit;
-  const one = chosenFilament();
-  return PICK_ROWS.map(r => {
-    const values = [...new Set((state.data.filaments || [])
-      .filter(f => catalogMatches(f, r.key)).map(f => f[r.key]).filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, 'de'));
-    const cur = e.sel[r.key] || (one ? one[r.key] : '');
+  const open = openStep();
+  return visibleSteps().map(st => {
+    const key = st.key;
+    const cur = stepValue(key);
+    if (key !== open) {
+      return cur
+        ? `<button type="button" class="pstep" data-pstep="${key}">
+             <span class="pstep__k">${st.label}</span><span class="pstep__v">${esc(cur)}</span><span class="pstep__edit">ändern</span></button>`
+        : `<div class="pstep pstep--todo"><span class="pstep__k">${st.label}</span><span class="pstep__v">–</span></div>`;
+    }
+    const values = stepValues(key);
     if (cur && !values.includes(cur)) values.unshift(cur);
-    const plus = e.spoolId ? ''
-      : `<button type="button" class="fil-chip fil-chip--plus" data-act="fullOpen" data-key="${r.key}" aria-label="${esc(r.label)} aus ganzer Liste wählen">+</button>`;
-    return `<div class="frow"><span class="frow__k">${esc(r.label)}</span><div class="frow__v">
-      ${values.length
-        ? values.map(v => `<button type="button" class="fil-chip" data-pkey="${r.key}" data-pval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}${e.created[r.key] && e.created[r.key].name === v ? ' <span class="chip-new">neu</span>' : ''}</button>`).join('')
-        : '<span class="frow__none">Keine Treffer</span>'}
-      ${plus}
-    </div></div>`;
+    const plus = e.spoolId || key === 'family' ? ''
+      : `<button type="button" class="pcell pcell--plus" data-act="fullOpen" data-key="${key}">+ Andere</button>`;
+    const none = values.length ? '' : '<p class="frow__none">Nichts im Katalog. Wähle mit „+ Andere“ aus der ganzen Liste.</p>';
+    const body = key === 'color'
+      ? `<div class="plist">${values.map(v => colorRow(v, cur)).join('')}</div>${none}${plus ? `<div class="pgrid">${plus}</div>` : ''}`
+      : `${none}<div class="pgrid">${values.map(v => pickCell(key, v, cur)).join('')}${plus}</div>`;
+    return `<div class="popen"><p class="pstep__k popen__k">${st.label} wählen</p>${body}</div>`;
   }).join('');
+}
+
+// A choice in one step: clear later steps that no longer fit, then move on
+function choose(key, v) {
+  const e = state.edit;
+  if (key === 'family') e.fam = v;
+  else {
+    e.sel[key] = v;
+    if (e.created[key] && e.created[key].name !== v) delete e.created[key];
+  }
+  const after = STEPS.slice(STEPS.findIndex(st => st.key === key) + 1);
+  after.forEach(st => {
+    const k = st.key;
+    if (k === 'family') {
+      if (e.fam && !stepValues('family').includes(e.fam)) e.fam = '';
+    } else if (e.sel[k] && !e.created[k] && !stepValues(k).includes(e.sel[k])) {
+      e.sel[k] = '';
+    }
+  });
+  e.open = null;
+  e.error = null;
+  updateEdit();
 }
 
 function pickPreview() {
@@ -621,6 +744,7 @@ function setFromFull(key, name, created) {
   const e = state.edit;
   e.sel[key] = name;
   if (created) e.created[key] = created; else delete e.created[key];
+  e.open = null;
   e.error = null;
   updateEdit();
   back();   // closes the "+" list
@@ -634,7 +758,7 @@ function updateEdit() {
   rows.innerHTML = pickRows();
   document.getElementById('e-preview').innerHTML = pickPreview();
   const reset = document.getElementById('e-reset');
-  reset.hidden = !(e.q || Object.values(e.sel).some(Boolean));
+  reset.hidden = !(e.q || e.fam || Object.values(e.sel).some(Boolean));
   document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', b.dataset.level === e.level));
   document.getElementById('e-wbox').hidden = e.level !== 'Gewicht';
   if (!e.spoolId) {
@@ -673,7 +797,7 @@ function viewEdit() {
         <div class="qwrap"><input class="input fbar__q" id="e-q" type="search" placeholder="Filament suchen …" value="${esc(e.q)}"
           autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('e-q', e.q)}</div>
       </div>
-      <div class="fpanel" id="e-rows"></div>
+      <div class="steps" id="e-rows"></div>
       <div id="e-full"></div>
       <p class="frow__reset" id="e-reset"><button type="button" class="linkbtn" data-act="pickReset">Auswahl löschen</button></p>
       <div id="e-preview"></div>
@@ -920,14 +1044,9 @@ app.addEventListener('click', e => {
     return;
   }
   const pk = e.target.closest('[data-pkey]');
-  if (pk && state.edit) {
-    const k = pk.dataset.pkey, v = pk.dataset.pval;
-    state.edit.sel[k] = state.edit.sel[k] === v ? '' : v;
-    if (state.edit.created[k] && state.edit.sel[k] !== state.edit.created[k].name) delete state.edit.created[k];
-    state.edit.error = null;
-    updateEdit();
-    return;
-  }
+  if (pk && state.edit) { choose(pk.dataset.pkey, pk.dataset.pval); return; }
+  const ps = e.target.closest('[data-pstep]');
+  if (ps && state.edit) { state.edit.open = ps.dataset.pstep; updateEdit(); return; }
   const fp = e.target.closest('[data-fullpick]');
   if (fp && state.edit && state.edit.full) { setFromFull(state.edit.full.key, fp.dataset.fullpick, null); return; }
   const fam = e.target.closest('[data-family]');
@@ -974,6 +1093,8 @@ app.addEventListener('click', e => {
   else if (act === 'pickReset') {
     state.edit.q = '';
     state.edit.sel = { material: '', manufacturer: '', series: '', color: '' };
+    state.edit.fam = '';
+    state.edit.open = null;
     state.edit.created = {};
     document.getElementById('e-q').value = '';
     document.querySelector('[data-clear="e-q"]').hidden = true;
