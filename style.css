@@ -203,3 +203,9 @@ main.classic{
 .fconfirm{display:flex;flex-direction:column;gap:10px}
 .fconfirm p{margin:0}
 .pick-sel--new{border-style:dashed;border-color:var(--brand)}
+
+/* ---------- Step 10: home screen app ---------- */
+/* Keep content clear of the notch and the home bar in the installed app */
+@media (display-mode: standalone){
+  .page-surface{margin-top:max(clamp(10px,2.5vw,22px), env(safe-area-inset-top))}
+}

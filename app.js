@@ -7,9 +7,11 @@
 // Step 7: form "Spule erfassen" (pick filament from catalog, level, count, save).
 // Step 8: tap an own tile to change or delete a spool (with a choice when stacked).
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
+// Step 10: installable app (manifest, icons, service worker for offline start).
 // All data access goes through api.js.
 'use strict';
 
+const APP_VERSION = '1.0';   // shown in the settings, raise with each release
 const app = document.getElementById('app');
 
 // Escape text before putting it into HTML
@@ -54,7 +56,9 @@ const curFilter = () => state.filters[state.view];
 function errorText(err) {
   const code = String((err && err.message) || err || '');
   if (code === 'INVALID_URL') return 'Das ist kein gültiger Link. Er muss mit https://script.google.com/ beginnen und mit /exec enden.';
-  if (code === 'NETWORK') return 'Keine Verbindung. Bitte Internet prüfen und nochmals versuchen.';
+  if (code === 'NETWORK') return navigator.onLine === false
+    ? 'Du bist offline. Die Daten kommen, sobald du wieder Internet hast.'
+    : 'Keine Verbindung. Bitte Internet prüfen und nochmals versuchen.';
   if (code === 'TIMEOUT') return 'Der Server antwortet nicht. Bitte nochmals versuchen.';
   if (code === 'NOT_JSON' || code.startsWith('HTTP_')) return 'Der Link funktioniert nicht. Bitte prüfen, ob er vollständig kopiert wurde.';
   return 'Fehler: ' + code;
@@ -710,6 +714,7 @@ function viewSettings() {
         <button class="linkbtn" data-act="changeUrl">Ändern</button></li>
       <li><span class="setlist__k">Daten</span><span class="setlist__v">${state.data ? state.data.spools.length + ' Spulen geladen' : '–'}</span>
         <button class="linkbtn" data-act="reload">Neu laden</button></li>
+      <li><span class="setlist__k">Version</span><span class="setlist__v">${APP_VERSION}</span><span></span></li>
     </ul>
     <p class="back-row"><button class="btn btn--ghost" data-act="home">Zurück</button></p>`, { settings: false });
 }
@@ -904,6 +909,13 @@ document.addEventListener('visibilitychange', async () => {
     updateResults();
   } catch (err) { /* keep showing the old data */ }
 });
+
+// ---------- Offline start (service worker, only on the real site) ----------
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* app works without it */ });
+  });
+}
 
 // ---------- Start ----------
 (function start() {
