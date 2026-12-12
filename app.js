@@ -8,10 +8,13 @@
 // Step 8: tap an own tile to change or delete a spool (with a choice when stacked).
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
+// Step 11: viewer mode for /lager (read only, key comes from the link after "#").
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.0';   // shown in the settings, raise with each release
+const APP_VERSION = '1.1';   // shown in the settings, raise with each release
+// /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
+const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
 
 // Escape text before putting it into HTML
@@ -24,6 +27,7 @@ const FIL_PH = '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" strok
 // ---------- Device storage (stays on this device only) ----------
 const STORE_URL = 'fs.apiUrl';
 const STORE_PERSON = 'fs.person';
+const STORE_LAGER = 'fs.lagerId';   // viewer only: deployment ID of the read-only script
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } },
@@ -70,7 +74,7 @@ function page(inner, { settings = true } = {}) {
   <main class="classic wrap">
     <div class="topbar">
       <span class="eyebrow">Filament-Sharing</span>
-      ${settings ? '<button class="linkbtn" data-act="settings">Einstellungen</button>' : ''}
+      ${settings && !VIEWER ? '<button class="linkbtn" data-act="settings">Einstellungen</button>' : ''}
     </div>
     ${inner}
   </main></div>`;
@@ -303,9 +307,9 @@ function viewList() {
   document.title = (shared ? 'Gemeinsames Lager' : 'Mein Lager') + ' · Filament-Sharing';
   const count = `${all.length} ${all.length === 1 ? 'Spule' : 'Spulen'}`;
   page(`
-    ${tabs()}
+    ${VIEWER ? '' : tabs()}
     <div class="fil-head rise">
-      <p class="eyebrow">${shared ? 'Alle Personen' : esc(state.person)}</p>
+      <p class="eyebrow">${VIEWER ? 'Nur ansehen' : shared ? 'Alle Personen' : esc(state.person)}</p>
       <h1 class="dtitle">${shared ? 'Gemeinsames Lager' : 'Mein Lager'}</h1>
       <p class="dsub">${shared ? `${count} bei ${people} ${people === 1 ? 'Person' : 'Personen'}.` : `${count} an Lager.`}</p>
     </div>
@@ -724,7 +728,19 @@ function viewError() {
   page(`
     ${errBox()}
     <p class="back-row"><button class="btn" data-act="reload">Nochmals versuchen</button></p>
-    <p class="back-row"><button class="linkbtn" data-act="changeUrl">Link ändern</button></p>`, { settings: false });
+    ${VIEWER ? '<p class="hint back-row">Klappt es weiterhin nicht, frag nach einem neuen Link.</p>'
+             : '<p class="back-row"><button class="linkbtn" data-act="changeUrl">Link ändern</button></p>'}`, { settings: false });
+}
+
+// Viewer without a valid link
+function viewNoLink() {
+  document.title = 'Gemeinsames Lager · Filament-Sharing';
+  page(`
+    <div class="fil-head rise">
+      <p class="eyebrow">Nur ansehen</p>
+      <h1 class="dtitle">Gemeinsames Lager</h1>
+      <p class="dsub">Diese Ansicht öffnest du über den Link, den du erhalten hast. Tippe einmal darauf, danach merkt sich dieses Gerät den Zugang.</p>
+    </div>`, { settings: false });
 }
 
 function render() {
@@ -737,7 +753,8 @@ function render() {
     edit: viewEdit,
     choose: viewChoose,
     settings: viewSettings,
-    error: viewError
+    error: viewError,
+    noLink: viewNoLink
   })[state.view]();
 }
 
@@ -788,7 +805,7 @@ async function reload() {
     state.data = await Api.load();
     lastLoad = Date.now();
     indexData();
-    choosePersonOrHome();
+    if (VIEWER) go('shared'); else choosePersonOrHome();
   } catch (err) {
     state.error = errorText(err);
     go('error');
@@ -918,7 +935,32 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // ---------- Start ----------
+// Viewer: the deployment ID comes after "#" in the link (a whole script URL works too)
+function lagerIdFromHash() {
+  let h = decodeURIComponent(location.hash.replace(/^#/, '')).trim();
+  const m = h.match(/\/s\/([A-Za-z0-9_-]+)\/exec/);
+  if (m) h = m[1];
+  return /^[A-Za-z0-9_-]{20,}$/.test(h) ? h : null;
+}
+
+function startViewer() {
+  const fromLink = lagerIdFromHash();
+  if (fromLink) store.set(STORE_LAGER, fromLink);
+  const id = fromLink || store.get(STORE_LAGER);
+  if (!id) { go('noLink'); return; }
+  try {
+    Api.setUrl('https://script.google.com/macros/s/' + id + '/exec');
+  } catch (err) { go('noLink'); return; }
+  reload();
+}
+
 (function start() {
+  if (VIEWER) {
+    startViewer();
+    // A new link opened while the page is open
+    window.addEventListener('hashchange', startViewer);
+    return;
+  }
   const url = store.get(STORE_URL);
   if (url && Api.isValidUrl(url)) {
     Api.setUrl(url);
