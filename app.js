@@ -9,12 +9,13 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// Step 12c: filter panel with fold-out rows in any order, several values per row.
 // Step 12b: form in steps (material, manufacturer, series, color family, color).
 // Step 12a: clear button "x" in all search fields, phone back button (and ESC) closes menus first.
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.3';   // shown in the settings, raise with each release
+const APP_VERSION = '1.4';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -49,11 +50,13 @@ const state = {
   choose: null,      // spool IDs of a stacked tile, to pick one
   // Each list view keeps its own search and filters
   filters: { home: emptyFilter(), shared: emptyFilter() },
-  filterOpen: { home: false, shared: false }
+  filterOpen: { home: false, shared: false },
+  filterRow: { home: null, shared: null }    // filter row that is folded out
 };
 
 function emptyFilter() {
-  return { q: '', person: '', material: '', series: '', manufacturer: '', family: '' };
+  // Each row holds a list: several values in one row mean "this OR that"
+  return { q: '', person: [], material: [], series: [], manufacturer: [], family: [] };
 }
 const isListView = v => v === 'home' || v === 'shared';
 const curFilter = () => state.filters[state.view];
@@ -306,11 +309,11 @@ function matchesSearch(s, q) {
 function applyFilters(list, skipKey) {
   const f = curFilter();
   return list.filter(s => matchesSearch(s, f.q)
-    && filterRows().every(r => r.key === skipKey || !f[r.key] || s[r.key] === f[r.key]));
+    && filterRows().every(r => r.key === skipKey || !f[r.key].length || f[r.key].includes(s[r.key])));
 }
 
 function activeFilterCount() {
-  return filterRows().filter(r => curFilter()[r.key]).length;
+  return filterRows().filter(r => curFilter()[r.key].length).length;
 }
 
 function filterBar() {
@@ -324,21 +327,35 @@ function filterBar() {
 }
 
 // Chip rows: only values that still give results with the other filters
+// Every row is one line ("Material: Alle"); a tap folds it out, in any order
 function filterPanel(all) {
   if (!state.filterOpen[state.view]) return '';
+  const openRow = state.filterRow[state.view];
   const rows = filterRows().map(r => {
-    const values = [...new Set(applyFilters(all, r.key).map(s => s[r.key]).filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, 'de'));
-    const cur = curFilter()[r.key];
-    if (cur && !values.includes(cur)) values.unshift(cur);
+    let values = [...new Set(applyFilters(all, r.key).map(s => s[r.key]).filter(Boolean))];
+    values = r.key === 'family'
+      ? COLOR_FAMILIES.filter(x => values.includes(x))          // fixed order of the families
+      : values.sort((a, b) => a.localeCompare(b, 'de'));
+    const cur = curFilter()[r.key];          // list of chosen values
+    cur.forEach(v => { if (!values.includes(v)) values.unshift(v); });
     if (!values.length) return '';
-    return `<div class="frow"><span class="frow__k">${esc(r.label)}</span><div class="frow__v">
-      ${values.map(v => `<button class="fil-chip" data-fkey="${r.key}" data-fval="${esc(v)}" aria-pressed="${v === cur}">${esc(v)}</button>`).join('')}
-    </div></div>`;
+    if (r.key !== openRow) {
+      return `<button type="button" class="pstep" data-frow="${r.key}">
+        <span class="pstep__k">${esc(r.label)}</span>
+        <span class="pstep__v${cur.length ? '' : ' pstep__v--all'}">${esc(cur.length ? cur.join(', ') : 'Alle')}</span>
+        <span class="pstep__edit">${cur.length ? 'ändern' : 'wählen'}</span></button>`;
+    }
+    const cell = (v, label, on) => {
+      const wide = label.length > 14 ? ' pcell--wide' : '';
+      return `<button type="button" class="pcell${wide}" data-fkey="${r.key}" data-fval="${esc(v)}" aria-pressed="${on}" title="${esc(label)}"><span class="pcell__t">${esc(label)}</span></button>`;
+    };
+    return `<div class="popen"><div class="popen__head"><p class="pstep__k popen__k">${esc(r.label)}: eines oder mehrere</p>
+        <button type="button" class="linkbtn" data-frow="${r.key}">Fertig</button></div>
+      <div class="pgrid">${cell('', 'Alle', !cur.length)}${values.map(v => cell(v, v, cur.includes(v))).join('')}</div></div>`;
   }).join('');
   const reset = (activeFilterCount() || curFilter().q)
     ? '<p class="frow__reset"><button class="linkbtn" data-act="resetFilter">Alle Filter löschen</button></p>' : '';
-  return `<div class="fpanel">${rows}${reset}</div>`;
+  return `<div class="steps">${rows}</div>${reset}`;
 }
 
 // Spools shown in the current list view (empty ones are hidden)
@@ -1030,8 +1047,15 @@ app.addEventListener('click', e => {
   const chip = e.target.closest('[data-fkey]');
   if (chip) {
     const k = chip.dataset.fkey;
-    const f = curFilter();
-    f[k] = f[k] === chip.dataset.fval ? '' : chip.dataset.fval;
+    const list = curFilter()[k];
+    const v = chip.dataset.fval;
+    if (!v) {                                 // "Alle": clear the row and fold it in
+      list.length = 0;
+      state.filterRow[state.view] = null;
+    } else {                                  // switch one value on or off, the row stays open
+      const i = list.indexOf(v);
+      if (i >= 0) list.splice(i, 1); else list.push(v);
+    }
     updateResults();
     return;
   }
@@ -1045,6 +1069,13 @@ app.addEventListener('click', e => {
   }
   const pk = e.target.closest('[data-pkey]');
   if (pk && state.edit) { choose(pk.dataset.pkey, pk.dataset.pval); return; }
+  const fr = e.target.closest('[data-frow]');
+  if (fr) {
+    const v = state.view;
+    state.filterRow[v] = state.filterRow[v] === fr.dataset.frow ? null : fr.dataset.frow;
+    updateResults();
+    return;
+  }
   const ps = e.target.closest('[data-pstep]');
   if (ps && state.edit) { state.edit.open = ps.dataset.pstep; updateEdit(); return; }
   const fp = e.target.closest('[data-fullpick]');
