@@ -259,3 +259,4 @@ input[type="search"]::-webkit-search-cancel-button{-webkit-appearance:none;appea
 .pstep__v--all{color:var(--ink-2);font-weight:400}
 .popen__head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:10px}
 .popen__head .popen__k{margin:0}
+.pstep__auto{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-2);margin-left:10px;font-weight:400}

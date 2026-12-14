@@ -9,13 +9,14 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// 1.5: values filled in by the app count as chosen (new filaments could not be saved).
 // Step 12c: filter panel with fold-out rows in any order, several values per row.
 // Step 12b: form in steps (material, manufacturer, series, color family, color).
 // Step 12a: clear button "x" in all search fields, phone back button (and ESC) closes menus first.
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.4';   // shown in the settings, raise with each release
+const APP_VERSION = '1.5';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -509,10 +510,19 @@ function candidates() {
 }
 
 // The chosen filament, as soon as exactly one catalog entry is left
-function chosenFilament() {
+// What is really chosen: picked values, plus values the app filled in itself
+// because only one was left (they count as chosen too)
+function effSel() {
   const e = state.edit;
-  if (PICK_ROWS.every(r => e.sel[r.key])) {
-    return (state.data.filaments || []).find(f => PICK_ROWS.every(r => f[r.key] === e.sel[r.key])) || null;
+  const out = {};
+  PICK_ROWS.forEach(r => { out[r.key] = e.sel[r.key] || stepValue(r.key); });
+  return out;
+}
+
+function chosenFilament() {
+  const s = effSel();
+  if (PICK_ROWS.every(r => s[r.key])) {
+    return (state.data.filaments || []).find(f => PICK_ROWS.every(r => f[r.key] === s[r.key])) || null;
   }
   const c = candidates();
   return c.length === 1 ? c[0] : null;
@@ -521,15 +531,17 @@ function chosenFilament() {
 // All four values chosen, but this combination is not in the catalog yet
 function isNewCombo() {
   const e = state.edit;
-  return !e.spoolId && PICK_ROWS.every(r => e.sel[r.key]) && !chosenFilament();
+  const s = effSel();
+  return !e.spoolId && PICK_ROWS.every(r => s[r.key]) && !chosenFilament();
 }
 
 // Parts for Api.createAndAddSpools: {nr} for existing names, {name[, family]} for new ones
 function selForCreate() {
   const e = state.edit;
   const out = {};
+  const s = effSel();
   PICK_ROWS.forEach(r => {
-    const name = e.sel[r.key];
+    const name = s[r.key];
     const c = e.created[r.key];
     if (c) { out[r.key] = r.key === 'color' ? { name: c.name, family: c.family } : { name: c.name }; return; }
     const hit = ((state.data.lists || {})[LIST_KEY[r.key]] || []).find(x => x.name === name);
@@ -602,7 +614,11 @@ function openStep() {
   const steps = visibleSteps();
   if (e.open && steps.some(st => st.key === e.open)) return e.open;
   const first = steps.find(st => !stepValue(st.key));
-  return first ? first.key : null;
+  if (first) return first.key;
+  // Color stays open until it was tapped, so "+ Andere" is always in sight
+  // (the only color in the catalog is then shown as already chosen)
+  if (!e.spoolId && !e.sel.color) return 'color';
+  return null;
 }
 
 // Grid cell for material, manufacturer, series, family (one line, long names get two cells)
@@ -634,7 +650,7 @@ function pickRows() {
     if (key !== open) {
       return cur
         ? `<button type="button" class="pstep" data-pstep="${key}">
-             <span class="pstep__k">${st.label}</span><span class="pstep__v">${esc(cur)}</span><span class="pstep__edit">ändern</span></button>`
+             <span class="pstep__k">${st.label}</span><span class="pstep__v">${esc(cur)}${key !== 'family' && !e.sel[key] && !(key === 'family' && e.fam) ? '<span class="pstep__auto">einzige</span>' : ''}</span><span class="pstep__edit">ändern</span></button>`
         : `<div class="pstep pstep--todo"><span class="pstep__k">${st.label}</span><span class="pstep__v">–</span></div>`;
     }
     const values = stepValues(key);
@@ -676,14 +692,15 @@ function pickPreview() {
   const n = candidates().length;
   if (!one && isNewCombo()) {
     const e = state.edit;
+    const s = effSel();
     const news = PICK_ROWS.filter(r => e.created[r.key]).map(r =>
       `${ROW_LABEL[r.key]} „${esc(e.created[r.key].name)}“${r.key === 'color' ? ' (' + esc(e.created[r.key].family) + ')' : ''}`);
     return `<div class="pick-sel pick-sel--new">
       <div class="fil-img">${FIL_PH}</div>
       <div class="pick-sel__txt">
         <p class="fil-person">Neues Filament</p>
-        <h3 class="fil-farbe">${esc(e.sel.color)}</h3>
-        <p class="fil-mat">${esc([e.sel.manufacturer, e.sel.material, e.sel.series].join(' · '))}</p>
+        <h3 class="fil-farbe">${esc(s.color)}</h3>
+        <p class="fil-mat">${esc([s.manufacturer, s.material, s.series].join(' · '))}</p>
         <p class="hint">Wird beim Speichern im Katalog ergänzt (ohne Bild).${news.length ? ' Neu kommen dazu: ' + news.join(', ') + '.' : ''}</p>
       </div></div>`;
   }
