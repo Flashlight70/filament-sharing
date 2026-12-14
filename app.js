@@ -9,6 +9,7 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// 1.6: "Neu anlegen" button is never rebuilt while typing (iPhone taps got lost), Enter asks too.
 // 1.5: values filled in by the app count as chosen (new filaments could not be saved).
 // Step 12c: filter panel with fold-out rows in any order, several values per row.
 // Step 12b: form in steps (material, manufacturer, series, color family, color).
@@ -16,7 +17,7 @@
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.5';   // shown in the settings, raise with each release
+const APP_VERSION = '1.6';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -745,12 +746,26 @@ function fullBody() {
       </div></div>`;
   }
   const list = fullList();
-  const exact = list.some(n => norm(n) === norm(text));
   return `${list.length
       ? `<div class="frow__v flist">${list.map(n =>
           `<button type="button" class="fil-chip" data-fullpick="${esc(n)}" aria-pressed="${n === state.edit.sel[f.key]}">${esc(n)}</button>`).join('')}</div>`
       : '<p class="frow__none">Nichts gefunden.</p>'}
-    ${text && !exact ? `<button type="button" class="btn btn--ghost flist__new" data-act="fullAsk">Neu anlegen: ${esc(text)}</button>` : ''}`;
+`;
+}
+
+// "Neu anlegen" is one fixed button that is only updated, never rebuilt:
+// on an iPhone a tap on a rebuilt button can get lost while the keyboard closes
+function canCreate() {
+  const f = state.edit.full;
+  const text = f.q.trim();
+  return !f.confirm && !!text && !fullList().some(n => norm(n) === norm(text));
+}
+function syncNewBtn() {
+  const b = document.getElementById('e-fnew');
+  if (!b) return;
+  const on = canCreate();
+  b.hidden = !on;
+  if (on) b.textContent = 'Neu anlegen: ' + state.edit.full.q.trim();
 }
 
 function viewFull() {
@@ -762,15 +777,28 @@ function viewFull() {
       <button type="button" class="linkbtn" data-act="fullClose">Schliessen</button></div>
     <div class="qwrap"><input class="input" id="e-fq" type="search" placeholder="Suchen oder neu eingeben …" value="${esc(f.q)}"
       autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('e-fq', f.q)}</div>
-    <div id="e-fbody">${fullBody()}</div></div>`;
+    <div id="e-fbody">${fullBody()}</div>
+    <button type="button" class="btn btn--ghost flist__new" id="e-fnew" data-act="fullAsk" hidden></button></div>`;
+  syncNewBtn();
   const q = document.getElementById('e-fq');
-  q.oninput = () => { f.q = q.value; f.confirm = false; document.getElementById('e-fbody').innerHTML = fullBody(); };
-  q.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); q.blur(); } };
+  q.oninput = () => {
+    if (q.value === f.q) return;          // nothing changed (e.g. iPhone closing the keyboard)
+    f.q = q.value; f.confirm = false;
+    document.getElementById('e-fbody').innerHTML = fullBody();
+    syncNewBtn();
+  };
+  q.onkeydown = ev => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    q.blur();
+    if (canCreate()) { f.confirm = true; updateFullBody(); }   // Enter = "Neu anlegen"
+  };
 }
 
 function updateFullBody() {
   const b = document.getElementById('e-fbody');
   if (b) b.innerHTML = fullBody();
+  syncNewBtn();
 }
 
 // Take a value from the "+" panel into the row
