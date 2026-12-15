@@ -87,6 +87,9 @@ const Api = (() => {
     deleteSpool: (person, spoolId) =>
       post({ action: 'deleteSpool', person, spoolId }),
     createAndAddSpools: (person, sel, level, weight, count) =>
-      post({ action: 'createAndAddSpools', person, sel, level, weight, count })
+      post({ action: 'createAndAddSpools', person, sel, level, weight, count }),
+    // picture of a catalog filament: {url} for a link, or {data, mime} for an upload
+    setImage: (fid, pic) =>
+      post({ action: 'setImage', fid, url: pic.url || null, data: pic.data || null, mime: pic.mime || null })
   };
 })();

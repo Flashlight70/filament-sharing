@@ -353,6 +353,87 @@ function createAndAddSpools(person, sel, level, weight, count) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Part 3b: pictures of catalog filaments                              */
+/* ------------------------------------------------------------------ */
+
+const IMAGE_FOLDER_NAME = 'Filament-Sharing Bilder';
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;   // the app sends about 0.1 MB, this is only a safety limit
+const COL_IMAGE = 12;                      // L: picture link
+const COL_IMAGE_OLD = 13;                  // M: previous picture link (backup)
+
+/** Row of a catalog entry in tab "Filamente", or 0. */
+function findFilamentRow(sh, fid) {
+  const last = sh.getLastRow();
+  if (last < 3) return 0;
+  const rows = sh.getRange(3, 1, last - 2, 7).getDisplayValues();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if ([r[0], r[2], r[4], r[6]].map(function (v) { return v.trim(); }).join('-') === fid) return i + 3;
+  }
+  return 0;
+}
+
+/** Folder for uploaded pictures in Nils' Drive. Created on first use, its ID is kept. */
+function imageFolder() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('IMAGE_FOLDER_ID');
+  if (id) {
+    try { return DriveApp.getFolderById(id); } catch (err) { /* deleted: make a new one */ }
+  }
+  const folder = DriveApp.createFolder(IMAGE_FOLDER_NAME);
+  props.setProperty('IMAGE_FOLDER_ID', folder.getId());
+  return folder;
+}
+
+/** Only plain https links, no spaces or quotes. */
+function checkImageUrl(url) {
+  const u = String(url || '').trim();
+  if (u.length > 2000 || !/^https:\/\/[^\s"'<>]+$/.test(u)) throw new Error('Invalid image link');
+  return u;
+}
+
+/** Stores an uploaded picture in Drive, readable by anyone with the link. Returns its link. */
+function saveImageFile(fid, data, mime) {
+  if (IMAGE_TYPES.indexOf(mime) === -1) throw new Error('Unsupported image type');
+  const bytes = Utilities.base64Decode(String(data || ''));
+  if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw new Error('Image too large');
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const file = imageFolder().createFile(Utilities.newBlob(bytes, mime, fid + '_' + Date.now() + '.' + ext));
+  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  return 'https://drive.google.com/thumbnail?id=' + file.getId() + '&sz=w800';
+}
+
+/**
+ * Sets the picture of a catalog filament: either a link (url) or an upload (data = base64, mime).
+ * The old link moves to column M, so it can be brought back by hand.
+ */
+function setImage(fid, url, data, mime) {
+  fid = String(fid || '').trim();
+  const link = data ? null : checkImageUrl(url);   // check before changing anything
+  return withLock(function () {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sh = ss.getSheetByName(TAB_FILAMENTS);
+    const row = findFilamentRow(sh, fid);
+    if (!row) throw new Error('Unknown filament: ' + fid);
+    const newLink = data ? saveImageFile(fid, data, mime) : link;
+    const old = sh.getRange(row, COL_IMAGE).getDisplayValue().trim();
+    if (old && old !== newLink) {
+      sh.getRange(row, COL_IMAGE_OLD).setValue(old);
+      if (!sh.getRange(2, COL_IMAGE_OLD).getDisplayValue()) sh.getRange(2, COL_IMAGE_OLD).setValue('Vorheriges Bild');
+    }
+    sh.getRange(row, COL_IMAGE).setValue(newLink);
+    return { ok: true, fid: fid, image: newLink };
+  });
+}
+
+/** Run once in the editor: asks Google for the Drive permission and creates the picture folder. */
+function testImageSetup() {
+  const folder = imageFolder();
+  Logger.log('Picture folder ready: ' + folder.getName() + ' (' + folder.getUrl() + ')');
+}
+
+/* ------------------------------------------------------------------ */
 /* Part 4: web app entry points                                        */
 /* ------------------------------------------------------------------ */
 
@@ -396,6 +477,8 @@ function handleAction(b) {
       return deleteSpool(b.person, b.spoolId);
     case 'createAndAddSpools':
       return createAndAddSpools(b.person, b.sel, b.level, b.weight, b.count);
+    case 'setImage':
+      return setImage(b.fid, b.url, b.data, b.mime);
     default:
       throw new Error('Unknown action: ' + b.action);
   }

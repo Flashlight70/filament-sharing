@@ -9,6 +9,7 @@
 // Step 9: "+" at the end of each row: whole list with search, "Neu anlegen" for new names.
 // Step 10: installable app (manifest, icons, service worker for offline start).
 // Step 11: viewer mode for /lager (read only, key comes from the link after "#").
+// 1.7: pictures for catalog filaments (photo or link), saved together with the spool.
 // 1.6: "Neu anlegen" button is never rebuilt while typing (iPhone taps got lost), Enter asks too.
 // 1.5: values filled in by the app count as chosen (new filaments could not be saved).
 // Step 12c: filter panel with fold-out rows in any order, several values per row.
@@ -17,7 +18,7 @@
 // All data access goes through api.js.
 'use strict';
 
-const APP_VERSION = '1.6';   // shown in the settings, raise with each release
+const APP_VERSION = '1.7';   // shown in the settings, raise with each release
 // /lager/index.html sets FS_MODE = 'viewer': read only, no settings, no editing
 const VIEWER = window.FS_MODE === 'viewer';
 const app = document.getElementById('app');
@@ -131,6 +132,7 @@ function closeLayer(name) {
   // "filter:home" or "filter:shared": the filter panel of that list
   if (name.startsWith('filter:')) { state.filterOpen[name.slice(7)] = false; updateResults(); return null; }
   if (name === 'full') { if (state.edit) { state.edit.full = null; viewFull(); } return null; }
+  if (name === 'img') { if (state.edit) { state.edit.imgOpen = false; viewImg(); updateEdit(); } return null; }
   if (name === 'edit') {
     state.edit = null;
     return layers[layers.length - 1] === 'choose' ? 'choose' : listViewBelow();
@@ -454,7 +456,10 @@ function newEdit(spool) {
     fam: '',       // chosen color family (only narrows the color list)
     open: null,    // step the user opened again with "ändern"
     created: {},   // names that do not exist yet: key -> {name, family}
-    full: null     // open "+" panel: {key, q, confirm, family}
+    full: null,    // open "+" panel: {key, q, confirm, family}
+    img: null,     // new picture waiting for "Speichern": {data, mime, src} or {url, src}
+    imgOpen: false,
+    imgError: null
   };
 }
 
@@ -691,34 +696,37 @@ function choose(key, v) {
 function pickPreview() {
   const one = chosenFilament();
   const n = candidates().length;
-  if (!one && isNewCombo()) {
-    const e = state.edit;
-    const s = effSel();
-    const news = PICK_ROWS.filter(r => e.created[r.key]).map(r =>
-      `${ROW_LABEL[r.key]} „${esc(e.created[r.key].name)}“${r.key === 'color' ? ' (' + esc(e.created[r.key].family) + ')' : ''}`);
-    return `<div class="pick-sel pick-sel--new">
-      <div class="fil-img">${FIL_PH}</div>
-      <div class="pick-sel__txt">
-        <p class="fil-person">Neues Filament</p>
-        <h3 class="fil-farbe">${esc(s.color)}</h3>
-        <p class="fil-mat">${esc([s.manufacturer, s.material, s.series].join(' · '))}</p>
-        <p class="hint">Wird beim Speichern im Katalog ergänzt (ohne Bild).${news.length ? ' Neu kommen dazu: ' + news.join(', ') + '.' : ''}</p>
-      </div></div>`;
-  }
-  if (!one) {
+  const e = state.edit;
+  const isNew = !one && isNewCombo();
+  if (!one && !isNew) {
     return `<p class="pick-hint">${n
       ? `Noch ${n} passende Filamente. Wähle weiter aus, bis eines übrig bleibt.`
       : 'Kein Filament im Katalog passt. Ändere die Auswahl oder wähle die übrigen Reihen mit „+“ aus der ganzen Liste.'}</p>`;
   }
-  const img = /^https:\/\//i.test(one.image)
-    ? `<img src="${esc(one.image)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">`
-    : FIL_PH;
-  return `<div class="pick-sel">
+  const s = effSel();
+  const src = e.img ? e.img.src : (one && /^https:\/\//i.test(one.image) ? one.image : '');
+  const img = src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer" onerror="this.outerHTML=FIL_PH">` : FIL_PH;
+  const has = !!(e.img || (one && one.image));
+  let tag, hint = '';
+  if (isNew) {
+    const news = PICK_ROWS.filter(r => e.created[r.key]).map(r =>
+      `${ROW_LABEL[r.key]} „${esc(e.created[r.key].name)}“${r.key === 'color' ? ' (' + esc(e.created[r.key].family) + ')' : ''}`);
+    tag = 'Neues Filament';
+    hint = `<p class="hint">Wird beim Speichern im Katalog ergänzt.${news.length ? ' Neu kommen dazu: ' + news.join(', ') + '.' : ''}</p>`;
+  } else {
+    tag = 'Gewählt';
+  }
+  if (e.img) hint += '<p class="hint pick-newimg">Neues Bild: wird mit „Speichern“ übernommen.</p>';
+  const name = isNew ? s.color : one.color;
+  const sub = isNew ? [s.manufacturer, s.material, s.series] : [one.manufacturer, one.material, one.series];
+  return `<div class="pick-sel${isNew ? ' pick-sel--new' : ''}">
     <div class="fil-img">${img}</div>
     <div class="pick-sel__txt">
-      <p class="fil-person">Gewählt</p>
-      <h3 class="fil-farbe">${esc(one.color)}</h3>
-      <p class="fil-mat">${esc([one.manufacturer, one.material, one.series].filter(Boolean).join(' · '))}</p>
+      <p class="fil-person">${tag}</p>
+      <h3 class="fil-farbe">${esc(name)}</h3>
+      <p class="fil-mat">${esc(sub.filter(Boolean).join(' · '))}</p>
+      ${hint}
+      <button type="button" class="linkbtn pick-imgbtn" data-act="imgOpen">${has ? 'Bild ändern' : 'Bild ergänzen'}</button>
     </div></div>`;
 }
 
@@ -812,6 +820,84 @@ function setFromFull(key, name, created) {
   back();   // closes the "+" list
 }
 
+// ---------- Picture of the filament (photo or link) ----------
+const IMG_MAX_SIDE = 800;     // pixels, keeps uploads small (about 0.1 MB)
+
+// Shrinks a photo in the browser and returns {data (base64), mime, src}
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, IMG_MAX_SIDE / Math.max(im.naturalWidth, im.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * k);
+      c.height = Math.round(im.naturalHeight * k);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff';
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      const src = c.toDataURL('image/jpeg', 0.82);
+      resolve({ data: src.split(',')[1], mime: 'image/jpeg', src });
+    };
+    im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('BAD_IMAGE')); };
+    im.src = url;
+  });
+}
+
+function viewImg() {
+  const box = document.getElementById('e-imgp');
+  if (!box) return;
+  const e = state.edit;
+  if (!e.imgOpen) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="fpanel fpanel--full">
+    <div class="ffull__head"><span class="lbl">Bild für dieses Filament</span>
+      <button type="button" class="linkbtn" data-act="imgClose">Schliessen</button></div>
+    <p class="hint">Das Bild gilt für alle, die dieses Filament haben. Das bisherige Bild bleibt im Sheet gesichert.</p>
+    <label class="btn img-pick">Foto aufnehmen oder wählen
+      <input type="file" id="e-imgfile" accept="image/*" hidden></label>
+    <p class="lbl img-or">oder Bild-Link einfügen</p>
+    <div class="img-link">
+      <div class="qwrap"><input class="input" id="e-imgurl" type="url" inputmode="url" placeholder="https://…"
+        autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">${clearBtn('e-imgurl', '')}</div>
+      <button type="button" class="btn btn--ghost" data-act="imgLink">Übernehmen</button>
+    </div>
+    ${e.imgError ? `<p class="msg msg--err" role="alert">${esc(e.imgError)}</p>` : ''}
+    ${e.img ? '<p class="frow__reset"><button type="button" class="linkbtn" data-act="imgDrop">Neues Bild verwerfen</button></p>' : ''}
+  </div>`;
+  document.getElementById('e-imgfile').onchange = async ev => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    try {
+      e.img = await shrinkPhoto(file);
+      e.imgError = null;
+      back();                                   // close the panel, the preview shows the new picture
+    } catch (err) {
+      e.imgError = 'Dieses Bild lässt sich nicht öffnen. Bitte ein anderes wählen.';
+      viewImg();
+    }
+  };
+  const u = document.getElementById('e-imgurl');
+  u.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); takeImgLink(); } };
+}
+
+// A link: check it, then test that a picture really loads from it
+function takeImgLink() {
+  const e = state.edit;
+  const url = (document.getElementById('e-imgurl').value || '').trim();
+  if (!/^https:\/\/[^\s"'<>]+$/.test(url)) {
+    e.imgError = 'Der Link muss mit https:// beginnen.';
+    viewImg();
+    return;
+  }
+  const test = new Image();
+  test.referrerPolicy = 'no-referrer';
+  test.onload = () => { e.img = { url, src: url }; e.imgError = null; back(); };
+  test.onerror = () => { e.imgError = 'Unter diesem Link ist kein Bild zu finden.'; viewImg(); document.getElementById('e-imgurl').value = url; };
+  test.src = url;
+}
+
 // Redraw rows, preview and the save button (keeps the keyboard open while typing)
 function updateEdit() {
   const e = state.edit;
@@ -863,6 +949,7 @@ function viewEdit() {
       <div id="e-full"></div>
       <p class="frow__reset" id="e-reset"><button type="button" class="linkbtn" data-act="pickReset">Auswahl löschen</button></p>
       <div id="e-preview"></div>
+      <div id="e-imgp"></div>
 
       <p class="lbl eform__k">Füllstand</p>
       <div class="levels">${LEVELS.map(l =>
@@ -914,6 +1001,7 @@ async function saveEdit() {
   }
   e.busy = true; updateEdit();
   try {
+    let fid = fil ? fil.fid : null;
     if (e.spoolId) {
       await Api.updateSpool(state.person, e.spoolId, fil.fid, e.level, weight);
       state.flash = e.level === 'Leer'
@@ -923,8 +1011,18 @@ async function saveEdit() {
       const res = create
         ? await Api.createAndAddSpools(state.person, selForCreate(), e.level, weight, e.count)
         : await Api.addSpools(state.person, fil.fid, e.level, weight, e.count);
+      if (res.fid) fid = res.fid;
       const ids = (res.spoolIds || []).map(id => '#' + id).join(', ');
       state.flash = `${e.count === 1 ? '1 Spule' : e.count + ' Spulen'} gespeichert${ids ? ': ' + ids : ''}.`;
+    }
+    // The spool is saved. The picture comes second; if it fails, the spool stays saved.
+    if (e.img && fid) {
+      try {
+        await Api.setImage(fid, e.img.url ? { url: e.img.url } : { data: e.img.data, mime: e.img.mime });
+        state.flash += ' Bild gespeichert.';
+      } catch (err) {
+        state.flash += ' Das Bild konnte aber nicht gespeichert werden. ' + errorText(err);
+      }
     }
     await reloadQuiet();
     backToStart(() => { state.edit = null; go('home'); });
@@ -1151,6 +1249,15 @@ app.addEventListener('click', e => {
   else if (act === 'deleteAsk') { state.edit.confirmDelete = true; updateEdit(); }
   else if (act === 'deleteNo') { state.edit.confirmDelete = false; updateEdit(); }
   else if (act === 'deleteYes') deleteEdit();
+  else if (act === 'imgOpen') {
+    if (!state.edit.imgOpen) openLayer('img');
+    state.edit.imgOpen = true; state.edit.imgError = null;
+    viewImg();
+    document.getElementById('e-imgp').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  else if (act === 'imgClose') back();
+  else if (act === 'imgLink') takeImgLink();
+  else if (act === 'imgDrop') { state.edit.img = null; back(); }
   else if (act === 'fullOpen') {
     if (!state.edit.full) openLayer('full');
     state.edit.full = { key: b.dataset.key, q: '', confirm: false, family: '' };
@@ -1172,6 +1279,7 @@ app.addEventListener('click', e => {
     state.edit.fam = '';
     state.edit.open = null;
     state.edit.created = {};
+    state.edit.img = null;
     document.getElementById('e-q').value = '';
     document.querySelector('[data-clear="e-q"]').hidden = true;
     updateEdit();
